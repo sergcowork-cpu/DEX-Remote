@@ -3,6 +3,9 @@ on:
   push:
     branches: [dex-remote-1.0]
   workflow_dispatch:
+concurrency:
+  group: dex-windows-${{ github.ref }}
+  cancel-in-progress: false
 permissions:
   contents: read
 env:
@@ -63,7 +66,7 @@ jobs:
   generate-bridge:
     uses: ./.github/workflows/dex-bridge.yml
     with:
-      use-cache: false
+      use-cache: true
   build-for-windows-flutter:
     name: ${{ matrix.job.target }}
     needs: [generate-bridge]
@@ -111,7 +114,29 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      - name: Restore prepared Flutter SDK
+        id: flutter-sdk-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/dex-flutter-sdk/flutter
+          key: dex-flutter-x64-${{ env.FLUTTER_VERSION }}-ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e-${{ hashFiles('.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff') }}-v1
+
+      - name: Set Flutter paths from cache
+        if: steps.flutter-sdk-cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'dex-flutter-sdk/flutter'
+          $flutter = Join-Path $root 'bin/flutter.bat'
+          if (!(Test-Path $flutter -PathType Leaf)) { throw 'Cached Flutter SDK missing' }
+          git config --global --add safe.directory ($root -replace '\\','/')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "FLUTTER_ROOT=$root" >> $env:GITHUB_ENV
+          (Join-Path $root 'bin') >> $env:GITHUB_PATH
+          & $flutter --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Install Flutter SDK (native Windows extraction)
+        if: steps.flutter-sdk-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -140,7 +165,7 @@ jobs:
       # x64 only: arm64 uses the stock native arm64 Windows engine, and the rustdesk/engine
       # windows-x64-release.zip is built for the 3.24-era x64 engine (matches FLUTTER_VERSION).
       - name: Replace engine with rustdesk custom flutter engine
-        if: ${{ matrix.job.arch == 'x86_64' }}
+        if: steps.flutter-sdk-cache.outputs.cache-hit != 'true'
         run: |
           flutter doctor -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -155,11 +180,19 @@ jobs:
           Copy-Item -Path 'windows-x64-release/*' -Destination $engine -Recurse -Force
 
       - name: Patch Flutter dropdown
+        if: steps.flutter-sdk-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $patch = (Resolve-Path '.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff').Path
           git -C $env:FLUTTER_ROOT apply $patch
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save prepared Flutter SDK
+        if: steps.flutter-sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/dex-flutter-sdk/flutter
+          key: ${{ steps.flutter-sdk-cache.outputs.cache-primary-key }}
 
       - name: Get Flutter packages (lockfile enforced)
         # `flutter pub get`, not `flutter packages pub get`: that one only forwards to `dart pub`.
@@ -178,11 +211,10 @@ jobs:
         with:
           vcpkgDirectory: C:\vcpkg
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
-          doNotCache: ${{ true }}
+          doNotCache: true
 
       - name: Restore vcpkg binary cache
         id: vcpkg-cache
-        if: ${{ !true }}
         uses: ./.github/actions/vcpkg-cache-restore
         with:
           name: ${{ matrix.job.target }}
@@ -209,10 +241,19 @@ jobs:
         shell: bash
 
       - name: Save vcpkg binary cache
-        if: ${{ !true && github.ref == 'refs/heads/master' }}
+        if: ${{ success() }}
         uses: ./.github/actions/vcpkg-cache-save
         with:
           name: ${{ matrix.job.target }}
+
+      # If installation failed, keep already completed ABI-keyed packages.
+      # Never prune a partial cache using an incomplete installed/status file.
+      - name: Save partial vcpkg cache
+        if: ${{ failure() && steps.vcpkg-cache.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/vcpkg-bincache
+          key: vcpkg-bin-${{ runner.os }}-${{ runner.arch }}-${{ matrix.job.target }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Set SODIUM_LIB_DIR (arm64)
         # libsodium-sys ships no arm64 Windows prebuilt lib; point it at the vcpkg-built one
@@ -227,12 +268,49 @@ jobs:
           python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec ${{ matrix.job.build-args }}
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Move-Item ./flutter/build/windows/x64/runner/Release ./rustdesk
-      - name: Build portable EXE
+      - name: Preserve Windows resources
         shell: bash
         run: |
           set -e
           runner_res=$(find ./flutter -name Runner.res -print -quit)
-          if [ -n "$runner_res" ]; then cp "$runner_res" ./libs/portable/Runner.res; fi
+          if [ -n "$runner_res" ]; then
+            cp "$runner_res" ./libs/portable/Runner.res
+          fi
+          test -f ./rustdesk/rustdesk.exe
+      - name: Upload compiled Windows payload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: dex-windows-x64-payload
+          path: |
+            rustdesk/
+            libs/portable/Runner.res
+          if-no-files-found: error
+          retention-days: 14
+
+  pack-windows-portable:
+    needs: [build-for-windows-flutter]
+    runs-on: windows-2022
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Download compiled Windows payload
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: dex-windows-x64-payload
+          path: .
+      - name: Install Rust toolchain for packer
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: ${{ env.SCITER_RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+      - name: Build portable EXE
+        shell: bash
+        run: |
+          set -e
+          test -f ./rustdesk/rustdesk.exe
           sed -i '/dpiAware/d' res/manifest.xml
           pushd ./libs/portable
           pip3 install -r requirements.txt
@@ -247,3 +325,4 @@ jobs:
           name: DEX-Remote-Windows-x64-experimental
           path: ./dex-dist/
           if-no-files-found: error
+          retention-days: 14

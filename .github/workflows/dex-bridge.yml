@@ -39,7 +39,30 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
+      - name: Fingerprint bridge inputs
+        id: bridge-input
+        shell: bash
+        run: |
+          set -e
+          # Include source, gitlinks, manifests, Flutter configuration and bridge recipe.
+          key=$(git rev-parse HEAD:src HEAD:libs HEAD:Cargo.toml HEAD:Cargo.lock HEAD:flutter/pubspec.yaml HEAD:flutter/pubspec.lock HEAD:.github/patches HEAD:.github/workflows/dex-bridge.yml | sha256sum | cut -d' ' -f1)
+          echo "hash=$key" >> "$GITHUB_OUTPUT"
+      - name: Restore generated bridge
+        id: generated-bridge
+        if: inputs.use-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            src/bridge_generated.rs
+            src/bridge_generated.io.rs
+            flutter/lib/generated_bridge.dart
+            flutter/lib/generated_bridge.freezed.dart
+            flutter/macos/Runner/bridge_generated.h
+            flutter/ios/Runner/bridge_generated.h
+          key: dex-bridge-v1-${{ matrix.job.flutter-version }}-${{ steps.bridge-input.outputs.hash }}
+
       - name: Install prerequisites
+        if: steps.generated-bridge.outputs.cache-hit != 'true'
         run: |
           sudo apt-get install ca-certificates -y
           sudo apt-get update -y
@@ -59,6 +82,7 @@ jobs:
             wget
 
       - name: Install Rust toolchain
+        if: steps.generated-bridge.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
           toolchain: ${{ env.RUST_VERSION }}
@@ -66,21 +90,14 @@ jobs:
           components: "rustfmt"
 
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-        if: ${{ inputs.use-cache }}
+        if: ${{ inputs.use-cache && steps.generated-bridge.outputs.cache-hit != 'true' }}
         with:
           prefix-key: bridge-${{ matrix.job.os }}
           # As in ci.yml: PRs restore master's entry instead of each saving its own.
-          save-if: ${{ github.ref == 'refs/heads/master' }}
-
-      - name: Cache Bridge
-        id: cache-bridge
-        if: ${{ inputs.use-cache }}
-        uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3
-        with:
-          path: /tmp/flutter_rust_bridge
-          key: bridge-${{ matrix.job.flutter-version }}
+          save-if: true
 
       - name: Install flutter
+        if: steps.generated-bridge.outputs.cache-hit != 'true'
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: "stable"
@@ -88,6 +105,7 @@ jobs:
           cache: ${{ inputs.use-cache }}
 
       - name: Install flutter rust bridge deps
+        if: steps.generated-bridge.outputs.cache-hit != 'true'
         shell: bash
         run: |
           cargo install cargo-expand --version ${{ env.CARGO_EXPAND_VERSION }} --locked
@@ -108,10 +126,28 @@ jobs:
           pushd flutter && flutter pub get --enforce-lockfile && popd
 
       - name: Run flutter rust bridge
+        if: steps.generated-bridge.outputs.cache-hit != 'true'
         run: |
           ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
           cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
 
+      - name: Verify generated bridge files
+        shell: bash
+        run: |
+          set -e
+          for f in src/bridge_generated.rs src/bridge_generated.io.rs flutter/lib/generated_bridge.dart flutter/lib/generated_bridge.freezed.dart flutter/macos/Runner/bridge_generated.h flutter/ios/Runner/bridge_generated.h; do test -s "$f"; done
+      - name: Save generated bridge
+        if: ${{ inputs.use-cache && steps.generated-bridge.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            src/bridge_generated.rs
+            src/bridge_generated.io.rs
+            flutter/lib/generated_bridge.dart
+            flutter/lib/generated_bridge.freezed.dart
+            flutter/macos/Runner/bridge_generated.h
+            flutter/ios/Runner/bridge_generated.h
+          key: ${{ steps.generated-bridge.outputs.cache-primary-key }}
       - name: Upload Artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

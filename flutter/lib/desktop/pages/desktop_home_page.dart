@@ -37,6 +37,8 @@ const borderColor = Color(0xFF2F65BA);
 class _DesktopHomePageState extends State<DesktopHomePage>
     with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   final _leftPaneScrollController = ScrollController();
+  late final Future<List<NetworkInterface>> _dexInterfaces =
+      NetworkInterface.list(type: InternetAddressType.IPv4);
 
   @override
   bool get wantKeepAlive => true;
@@ -78,19 +80,26 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   Widget buildLeftPane(BuildContext context) {
     final isIncomingOnly = bind.isIncomingOnly();
     final isOutgoingOnly = bind.isOutgoingOnly();
+    final dex = bind.mainGetAppNameSync() == 'DEXRemote';
     final children = <Widget>[
       if (!isOutgoingOnly) buildPresetPasswordWarning(),
-      if (bind.isCustomClient())
+      if (bind.isCustomClient() && !dex)
         Align(
           alignment: Alignment.center,
           child: loadPowered(context),
         ),
       Align(
         alignment: Alignment.center,
-        child: loadLogo(),
+        child: dex
+            ? const Padding(
+                padding: EdgeInsets.all(14),
+                child: Text('DEX Remote', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+              )
+            : loadLogo(),
       ),
       buildTip(context),
-      if (!isOutgoingOnly) buildIDBoard(context),
+      if (!isOutgoingOnly && dex) _buildDexAddressBoard(),
+      if (!isOutgoingOnly && !dex) buildIDBoard(context),
       if (!isOutgoingOnly) buildPasswordBoard(context),
       FutureBuilder<Widget>(
         future: Future.value(
@@ -182,6 +191,43 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     return Container(
       color: Theme.of(context).scaffoldBackgroundColor,
       child: ConnectionPage(),
+    );
+  }
+
+  Widget _buildDexAddressBoard() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+      child: FutureBuilder<List<NetworkInterface>>(
+        future: _dexInterfaces,
+        builder: (context, snapshot) {
+          final ips = (snapshot.data ?? <NetworkInterface>[])
+              .expand((i) => i.addresses)
+              .map((a) => a.address)
+              .toSet()
+              .toList();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Ваш IP (LAN / VPN)'),
+              if (snapshot.connectionState != ConnectionState.done)
+                const Text('Получение адреса…')
+              else if (ips.isEmpty)
+                const Text('IP не найден')
+              else
+                for (final ip in ips)
+                  Row(children: [
+                    Expanded(child: SelectableText(ip)),
+                    IconButton(
+                      tooltip: 'Копировать IP',
+                      icon: const Icon(Icons.copy, size: 15),
+                      onPressed: () => Clipboard.setData(ClipboardData(text: ip)),
+                    ),
+                  ]),
+              const Text('На базе RustDesk', style: TextStyle(fontSize: 11)),
+            ],
+          );
+        },
+      ),
     );
   }
 
@@ -312,7 +358,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   AutoSizeText(
-                    translate("One-time Password"),
+                    bind.mainGetAppNameSync() == 'DEXRemote'
+                        ? 'Временный PIN'
+                        : translate("One-time Password"),
                     style: TextStyle(
                         fontSize: 14, color: textColor?.withOpacity(0.5)),
                     maxLines: 1,
@@ -357,7 +405,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                           ),
                           onHover: (value) => refreshHover.value = value,
                         ).marginOnly(right: 8, top: 4),
-                      if (!bind.isDisableSettings())
+                      if (!bind.isDisableSettings() && bind.mainGetAppNameSync() != 'DEXRemote')
                         InkWell(
                           child: Tooltip(
                             message: translate('Change Password'),

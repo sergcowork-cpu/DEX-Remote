@@ -2515,7 +2515,109 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
     ThrottledInterval::new(i)
 }
 
+/// Compiled profile for the Windows personal-use edition. Keep upstream
+/// authentication and signed custom-client verification unchanged.
+pub fn is_dex_remote() -> bool {
+    get_app_name() == "DEXRemote"
+}
+
+pub fn dex_direct_only() -> bool {
+    is_dex_remote() && Config::get_option("custom-rendezvous-server").is_empty()
+}
+
+/// Direct RustDesk IP sessions are not encrypted by RustDesk itself.
+/// Accept only local/private or overlay VPN addresses. This is not a
+/// replacement for a trusted network, a VPN or the OS firewall.
+pub fn dex_private_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, _, _] = v4.octets();
+            v4.is_private() || v4.is_loopback() || v4.is_link_local()
+                || (a == 100 && (64..=127).contains(&b))
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return dex_private_ip(std::net::IpAddr::V4(v4));
+            }
+            let first = v6.segments()[0];
+            v6.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+#[cfg(windows)]
+fn load_dex_profile() {
+    // No spaces in the internal name: upstream derives the URI scheme and
+    // IPC/config paths from it. The visible brand is "DEX Remote".
+    *config::APP_NAME.write().unwrap() = "DEXRemote".to_owned();
+    {
+        let mut settings = config::OVERWRITE_SETTINGS.write().unwrap();
+        for (k, v) in [
+            ("approve-mode", "password"),
+            ("verification-method", "use-temporary-password"),
+            ("temporary-password-length", "6"),
+            ("allow-numeric-one-time-password", "Y"),
+            ("direct-server", "Y"),
+            ("enable-keyboard", "Y"),
+            ("enable-clipboard", "Y"),
+            ("enable-file-transfer", "Y"),
+            ("enable-camera", "N"),
+            ("enable-terminal", "N"),
+            ("enable-audio", "N"),
+            ("enable-tunnel", "N"),
+            ("enable-remote-printer", "N"),
+            ("enable-remote-restart", "N"),
+            ("enable-record-session", "N"),
+            ("enable-privacy-mode", "N"),
+            ("enable-block-input", "N"),
+            ("allow-remote-config-modification", "N"),
+            ("enable-trusted-devices", "N"),
+            ("allow-auto-update", "N"),
+            ("allow-auto-record-incoming", "N"),
+        ] {
+            settings.insert(k.to_owned(), v.to_owned());
+        }
+    }
+    {
+        let mut local = config::OVERWRITE_LOCAL_SETTINGS.write().unwrap();
+        for (k, v) in [
+            ("lang", "ru"),
+            ("pre-elevate-service", "N"),
+            ("enable-check-update", "N"),
+            ("allow-auto-record-outgoing", "N"),
+            ("disable-discovery-panel", "Y"),
+            ("disable-group-panel", "Y"),
+        ] {
+            local.insert(k.to_owned(), v.to_owned());
+        }
+    }
+    {
+        let mut hard = config::HARD_SETTINGS.write().unwrap();
+        for key in ["disable-installation", "disable-account", "disable-ab"] {
+            hard.insert(key.to_owned(), "Y".to_owned());
+        }
+    }
+    {
+        let mut builtin = config::BUILTIN_SETTINGS.write().unwrap();
+        for key in [
+            "hide-view-camera-menu", "hide-terminal-menu", "hide-tcp-tunneling-menu",
+            "hide-toolbar-os-password", "hide-toolbar-view-camera",
+            "hide-toolbar-terminal", "hide-toolbar-tcp-tunneling",
+            "hide-toolbar-switch-sides", "hide-toolbar-screenshot",
+            "hide-toolbar-voice-call",
+        ] {
+            builtin.insert(key.to_owned(), "Y".to_owned());
+        }
+    }
+}
+
 pub fn load_custom_client() {
+    #[cfg(windows)]
+    {
+        load_dex_profile();
+        return;
+    }
+
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());

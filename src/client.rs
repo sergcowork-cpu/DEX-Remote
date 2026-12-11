@@ -436,6 +436,16 @@ impl Client {
         if config::is_incoming_only() && !is_switch_sides_back(conn_type, &interface).await {
             bail!("Incoming only mode");
         }
+        // DEX's direct-only mode must not silently fall back to a public
+        // rendezvous server or accept a public direct IP.
+        if crate::dex_direct_only() {
+            let ip = peer.parse::<std::net::IpAddr>().ok().or_else(|| {
+                peer.parse::<std::net::SocketAddr>().ok().map(|addr| addr.ip())
+            });
+            if !ip.map(crate::dex_private_ip).unwrap_or(false) {
+                bail!("DEX Remote: use a private LAN or VPN IP address");
+            }
+        }
         // to-do: remember the port for each peer, so that we can retry easier
         if hbb_common::is_ip_str(peer) {
             return Ok((
@@ -2960,7 +2970,10 @@ impl LoginConfigHandler {
         if !login_method.is_empty() && !self.set_login_method(login_method) {
             log::warn!("Failed to initialize login method: {}", login_method);
         }
-        let config = self.load_config();
+        let mut config = self.load_config();
+        if crate::is_dex_remote() {
+            config.password.clear();
+        }
         self.remember = !config.password.is_empty();
         self.config = config;
 

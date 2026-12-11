@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/widgets/connection_page_title.dart';
@@ -200,6 +201,8 @@ class _ConnectionPageState extends State<ConnectionPage>
     with SingleTickerProviderStateMixin, WindowListener {
   /// Controller for the id input bar.
   final _idController = IDTextEditingController();
+  final _dexAddressController = TextEditingController();
+  String? _dexAddressError;
 
   final RxBool _idInputFocused = false.obs;
   final FocusNode _idFocusNode = FocusNode();
@@ -219,9 +222,11 @@ class _ConnectionPageState extends State<ConnectionPage>
   @override
   void initState() {
     super.initState();
-    _allPeersLoader.init(setState);
+    if (bind.mainGetAppNameSync() != 'DEXRemote') {
+      _allPeersLoader.init(setState);
+    }
     _idFocusNode.addListener(onFocusChanged);
-    if (_idController.text.isEmpty) {
+    if (bind.mainGetAppNameSync() != 'DEXRemote' && _idController.text.isEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         final lastRemoteId = await bind.mainGetLastRemoteId();
         if (lastRemoteId != _idController.id) {
@@ -239,8 +244,9 @@ class _ConnectionPageState extends State<ConnectionPage>
   @override
   void dispose() {
     _idController.dispose();
+    _dexAddressController.dispose();
     windowManager.removeListener(this);
-    _allPeersLoader.clear();
+    if (bind.mainGetAppNameSync() != 'DEXRemote') _allPeersLoader.clear();
     _idFocusNode.removeListener(onFocusChanged);
     _idFocusNode.dispose();
     _idEditingController.dispose();
@@ -303,6 +309,7 @@ class _ConnectionPageState extends State<ConnectionPage>
 
   @override
   Widget build(BuildContext context) {
+    if (bind.mainGetAppNameSync() == 'DEXRemote') return _buildDexConnection(context);
     final isOutgoingOnly = bind.isOutgoingOnly();
     return Column(
       children: [
@@ -322,6 +329,51 @@ class _ConnectionPageState extends State<ConnectionPage>
         if (!isOutgoingOnly) const Divider(height: 1),
         if (!isOutgoingOnly) OnlineStatusWidget()
       ],
+    );
+  }
+
+  Widget _buildDexConnection(BuildContext context) {
+    void open(bool files) {
+      final address = _dexAddressController.text.trim();
+      final ip = InternetAddress.tryParse(address);
+      if (ip == null) {
+        setState(() => _dexAddressError = 'Введите IP-адрес компьютера в LAN или VPN');
+        return;
+      }
+      setState(() => _dexAddressError = null);
+      connect(context, address, isFileTransfer: files);
+    }
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Подключение', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _dexAddressController,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  labelText: 'IP удалённого компьютера',
+                  hintText: '192.168.1.105',
+                  errorText: _dexAddressError,
+                ),
+                onSubmitted: (_) => open(false),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton(onPressed: () => open(false), child: const Text('Подключиться')),
+              OutlinedButton(onPressed: () => open(true), child: const Text('Передача файлов')),
+              const SizedBox(height: 12),
+              const Text('Введите PIN после подключения. Прямой IP не шифруется RustDesk: используйте только доверенную локальную сеть или защищённую VPN. Не открывайте порт в публичный интернет.'),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

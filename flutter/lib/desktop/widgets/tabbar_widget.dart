@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
 
@@ -479,6 +480,12 @@ class _DesktopTabState extends State<DesktopTab>
 
     await _saveFrame(flush: true);
 
+    // DEX Portable exits rather than silently staying in the tray.
+    if (isMainWindow && isWindows && bind.mainGetAppNameSync() == 'DEXRemote') {
+      await rustDeskWinManager.closeAllSubWindows();
+      bind.mainOnMainWindowClose();
+      exit(0);
+    }
     // hide window on close
     if (isMainWindow) {
       if (rustDeskWinManager.getActiveWindows().contains(kMainWindowId)) {

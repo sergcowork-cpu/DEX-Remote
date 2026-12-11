@@ -971,8 +971,9 @@ _connectDialog(
   bool waitForAccept = false,
 }) async {
   final errUsername = ''.obs;
+  final dex = bind.mainGetAppNameSync() == 'DEXRemote';
   var rememberPassword = false;
-  if (passwordController != null) {
+  if (passwordController != null && !dex) {
     rememberPassword =
         await bind.sessionGetRemember(sessionId: sessionId) ?? false;
   }
@@ -1008,7 +1009,7 @@ _connectDialog(
         osPassword,
         sessionId,
         password,
-        rememberPassword,
+        dex ? false : rememberPassword,
       );
       close();
       if (waitForAccept) {
@@ -1098,12 +1099,12 @@ _connectDialog(
       }
       return Column(
         children: [
-          descWidget(translate('verify_rustdesk_password_tip')),
+          descWidget(dex ? 'Введите временный PIN удалённого компьютера' : translate('verify_rustdesk_password_tip')),
           PasswordWidget(
             controller: passwordController,
             autoFocus: osUsernameController == null,
           ),
-          rememberWidget(
+          if (!dex) rememberWidget(
             translate('Remember password'),
             rememberPassword,
             (v) {

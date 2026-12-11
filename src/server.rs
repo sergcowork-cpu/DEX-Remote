@@ -236,6 +236,10 @@ pub async fn create_tcp_connection(
         }
     }
 
+    if crate::is_dex_remote() && secure && !stream.is_secured() {
+        bail!("DEX Remote: encrypted incoming ID connection required");
+    }
+
     #[cfg(target_os = "macos")]
     {
         use std::process::Command;

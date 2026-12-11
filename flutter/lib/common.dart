@@ -249,16 +249,23 @@ class MyTheme {
   MyTheme._();
 
   static const Color grayBg = Color(0xFFEFEFF2);
-  static const Color accent = Color(0xFF0071FF);
-  static const Color accent50 = Color(0x770071FF);
-  static const Color accent80 = Color(0xAA0071FF);
+  static const Color accent = Color(0xFF43B4BD);
+  static const Color accent50 = Color(0x7743B4BD);
+  static const Color accent80 = Color(0xAA43B4BD);
+  static const Color accentFallback = Color(0xFF147E70);
+  static const Color dexWarning = Color(0xFFD9A441);
+  static Color dexSuccess(BuildContext c) => Theme.of(c).brightness == Brightness.dark ? const Color(0xFF71CE91) : const Color(0xFF237645);
+  static Color dexError(BuildContext c) => Theme.of(c).brightness == Brightness.dark ? const Color(0xFFFF9191) : const Color(0xFFB33434);
+  static Color dexWait(BuildContext c) => Theme.of(c).brightness == Brightness.dark ? dexWarning : const Color(0xFF93600C);
+  static Color dexInfo(BuildContext c) => Theme.of(c).brightness == Brightness.dark ? const Color(0xFF86C6F0) : const Color(0xFF246CA4);
+  static Color dexNeutral(BuildContext c) => Theme.of(c).brightness == Brightness.dark ? const Color(0xFFB5B5B5) : const Color(0xFF646464);
   static const Color canvasColor = Color(0xFF212121);
   static const Color border = Color(0xFFCCCCCC);
-  static const Color idColor = Color(0xFF00B6F0);
+  static const Color idColor = accent;
   static const Color darkGray = Color.fromARGB(255, 148, 148, 148);
   static const Color cmIdColor = Color(0xFF21790B);
   static const Color dark = Colors.black87;
-  static const Color button = Color(0xFF2C8CFF);
+  static const Color button = accent;
   static const Color hoverBorder = Color(0xFF999999);
 
   // ListTile
@@ -430,6 +437,7 @@ class MyTheme {
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
         backgroundColor: MyTheme.accent,
+        foregroundColor: Color(0xFF102C30),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8.0),
         ),
@@ -452,7 +460,7 @@ class MyTheme {
         style:
             MenuStyle(backgroundColor: MaterialStatePropertyAll(Colors.white))),
     colorScheme: ColorScheme.light(
-        primary: Colors.blue, secondary: accent, background: grayBg),
+        primary: accent, onPrimary: Color(0xFF102C30), secondary: accentFallback, error: Color(0xFFB33434), background: grayBg),
     popupMenuTheme: PopupMenuThemeData(
         color: Colors.white,
         shape: RoundedRectangleBorder(
@@ -533,7 +541,7 @@ class MyTheme {
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
         backgroundColor: MyTheme.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: Color(0xFF102C30),
         disabledForegroundColor: Colors.white70,
         disabledBackgroundColor: Colors.white10,
         shape: RoundedRectangleBorder(
@@ -560,8 +568,10 @@ class MyTheme {
         style: MenuStyle(
             backgroundColor: MaterialStatePropertyAll(Color(0xFF121212)))),
     colorScheme: ColorScheme.dark(
-      primary: Colors.blue,
+      primary: accent,
+      onPrimary: Color(0xFF102C30),
       secondary: accent,
+      error: Color(0xFFFF9191),
       background: Color(0xFF24252B),
     ),
     popupMenuTheme: PopupMenuThemeData(
@@ -577,6 +587,7 @@ class MyTheme {
   );
 
   static ThemeMode getThemeModePreference() {
+    if (bind.mainGetAppNameSync() == 'DEXRemote') return ThemeMode.system;
     return themeModeFromString(bind.mainGetLocalOption(key: kCommConfKeyTheme));
   }
 
@@ -3061,7 +3072,8 @@ int versionCmp(String v1, String v2) {
 }
 
 String getWindowName({WindowType? overrideType}) {
-  final name = bind.mainGetAppNameSync();
+  final internalName = bind.mainGetAppNameSync();
+  final name = internalName == 'DEXRemote' ? 'DEX Remote' : internalName;
   switch (overrideType ?? kWindowType) {
     case WindowType.Main:
       return name;

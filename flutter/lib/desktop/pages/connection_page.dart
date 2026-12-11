@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:io';
+import 'package:flutter/services.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/widgets/connection_page_title.dart';
@@ -203,6 +204,7 @@ class _ConnectionPageState extends State<ConnectionPage>
   final _idController = IDTextEditingController();
   final _dexAddressController = TextEditingController();
   String? _dexAddressError;
+  late Future<List<NetworkInterface>> _dexInterfaces = NetworkInterface.list(type: InternetAddressType.IPv4);
 
   final RxBool _idInputFocused = false.obs;
   final FocusNode _idFocusNode = FocusNode();
@@ -332,48 +334,165 @@ class _ConnectionPageState extends State<ConnectionPage>
     );
   }
 
+  bool _dexKeyValid(String key) {
+    try { return base64Decode(base64.normalize(key)).length == 32; } catch (_) { return false; }
+  }
+
+  bool _dexServerConfigured() =>
+      bind.mainGetOptionSync(key: 'custom-rendezvous-server').trim().isNotEmpty &&
+      _dexKeyValid(bind.mainGetOptionSync(key: 'key').trim());
+
+  Future<void> _dexConfigureServer() async {
+    final host = TextEditingController(text: bind.mainGetOptionSync(key: 'custom-rendezvous-server'));
+    final key = TextEditingController(text: bind.mainGetOptionSync(key: 'key'));
+    String? error;
+    bool saving = false;
+    bool saved = false;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, update) => AlertDialog(
+        title: const Text('Сервер DEX Remote'),
+        content: SizedBox(width: 420, child: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Введите адрес своего RustDesk Server OSS и его публичный ключ id_ed25519.pub. Пустые поля отключают подключения по номеру.'),
+            const SizedBox(height: 12),
+            TextField(controller: host, enabled: !saving, decoration: const InputDecoration(labelText: 'Адрес ID-сервера', hintText: 'remote.example.com')),
+            const SizedBox(height: 10),
+            TextField(controller: key, enabled: !saving, decoration: const InputDecoration(labelText: 'Публичный ключ сервера')),
+            if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(error!, style: TextStyle(color: MyTheme.dexError(ctx)))),
+            if (saving) const LinearProgressIndicator(),
+          ],
+        ))),
+        actions: [
+          TextButton(onPressed: saving ? null : () => Navigator.pop(ctx), child: const Text('Отмена')),
+          ElevatedButton(onPressed: saving ? null : () async {
+            final h = host.text.trim();
+            final k = key.text.trim();
+            if ((h.isEmpty != k.isEmpty) || (h.isNotEmpty && (!_dexKeyValid(k) || RegExp(r'[\s/@?#]').hasMatch(h)))) {
+              update(() => error = 'Укажите адрес сервера и корректный публичный ключ.');
+              return;
+            }
+            update(() { saving = true; error = null; });
+            try {
+              final options = Map<String, dynamic>.from(jsonDecode(await bind.mainGetOptions()) as Map);
+              options['custom-rendezvous-server'] = h;
+              options['key'] = k;
+              options['relay-server'] = '';
+              options['api-server'] = '';
+              await bind.mainSetOptions(json: jsonEncode(options));
+              saved = true;
+              if (ctx.mounted) Navigator.pop(ctx);
+            } catch (_) {
+              if (ctx.mounted) update(() { saving = false; error = 'Не удалось сохранить параметры сервера.'; });
+            }
+          }, child: const Text('Сохранить')),
+        ],
+      )),
+    );
+    host.dispose();
+    key.dispose();
+    if (saved && mounted) {
+      setState(() {});
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Настройки сохранены'),
+        content: const Text('Закройте и снова запустите DEX Remote для применения настроек сервера.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('ОК'))],
+      ));
+    }
+  }
+
   Widget _buildDexConnection(BuildContext context) {
     void open(bool files) {
-      final address = _dexAddressController.text.trim();
+      final address = _dexAddressController.text.trim().replaceAll(' ', '');
       final ip = InternetAddress.tryParse(address);
-      if (ip == null) {
-        setState(() => _dexAddressError = 'Введите IP-адрес компьютера в LAN или VPN');
+      final isId = RegExp(r'^[0-9]+$').hasMatch(address);
+      if (ip == null && !isId) {
+        setState(() => _dexAddressError = 'Введите номер компьютера или IP-адрес');
+        return;
+      }
+      if (ip == null && !_dexServerConfigured()) {
+        setState(() => _dexAddressError = 'Сначала настройте сервер DEX Remote');
         return;
       }
       setState(() => _dexAddressError = null);
-      connect(context, address, isFileTransfer: files);
+      connect(context, address, isFileTransfer: files, loginMethod: 'request-approval');
     }
 
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 400),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Подключение', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _dexAddressController,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: InputDecoration(
-                  labelText: 'IP удалённого компьютера',
-                  hintText: '192.168.1.105',
-                  errorText: _dexAddressError,
+    return AnimatedBuilder(
+      animation: gFFI.serverModel,
+      builder: (context, _) {
+        final model = gFFI.serverModel;
+        final rawId = model.serverId.text.replaceAll(' ', '');
+        final hasId = RegExp(r'^[0-9]+$').hasMatch(rawId);
+        final configured = _dexServerConfigured();
+        final online = configured && model.connectStatus > 0;
+        final status = !configured ? 'Сервер не настроен • доступ по IP' : online ? 'Сервер подключён' : model.connectStatus < 0 ? 'Сервер недоступен' : 'Подключение к серверу…';
+        final statusColor = !configured ? MyTheme.dexNeutral(context) : online ? MyTheme.dexSuccess(context) : model.connectStatus < 0 ? MyTheme.dexError(context) : MyTheme.dexWait(context);
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 14, 22, 14),
+          child: Center(child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(children: [
+                  Container(width: 32, height: 32, decoration: BoxDecoration(color: MyTheme.accent, borderRadius: BorderRadius.circular(8)), child: const Center(child: Text('DX', style: TextStyle(color: Color(0xFF102C30), fontWeight: FontWeight.bold)))),
+                  const SizedBox(width: 10),
+                  Text('DEX Remote', style: Theme.of(context).textTheme.titleLarge),
+                  const Spacer(),
+                  IconButton(onPressed: _dexConfigureServer, tooltip: 'Настройки сервера', icon: const Icon(Icons.settings_outlined)),
+                ]),
+                const SizedBox(height: 10),
+                Container(
+                  decoration: BoxDecoration(color: Theme.of(context).cardColor, borderRadius: BorderRadius.circular(12)),
+                  padding: const EdgeInsets.all(14),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('Ваш номер компьютера'),
+                    Row(children: [
+                      Expanded(child: SelectableText(hasId ? model.serverId.text : '—', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w600))),
+                      IconButton(onPressed: hasId ? () => Clipboard.setData(ClipboardData(text: rawId)) : null, tooltip: 'Копировать номер', icon: const Icon(Icons.copy_outlined, color: MyTheme.accent)),
+                    ]),
+                    Row(children: [
+                      Icon(Icons.circle, size: 9, color: statusColor),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(status, style: TextStyle(color: statusColor))),
+                    ]),
+                    const SizedBox(height: 5),
+                    FutureBuilder<List<NetworkInterface>>(
+                      future: _dexInterfaces,
+                      builder: (ctx, snapshot) {
+                        final ips = (snapshot.data ?? <NetworkInterface>[]).expand((i) => i.addresses).map((a) => a.address).toSet().toList();
+                        return Wrap(spacing: 8, runSpacing: 0, children: [
+                          for (final ip in ips) InkWell(onTap: () => Clipboard.setData(ClipboardData(text: ip)), child: Text(ip, style: TextStyle(color: MyTheme.dexInfo(ctx), fontSize: 12))),
+                          InkWell(onTap: () => setState(() => _dexInterfaces = NetworkInterface.list(type: InternetAddressType.IPv4)), child: const Icon(Icons.refresh, size: 15)),
+                        ]);
+                      },
+                    ),
+                  ]),
                 ),
-                onSubmitted: (_) => open(false),
-              ),
-              const SizedBox(height: 12),
-              ElevatedButton(onPressed: () => open(false), child: const Text('Подключиться')),
-              OutlinedButton(onPressed: () => open(true), child: const Text('Передача файлов')),
-              const SizedBox(height: 12),
-              const Text('Введите PIN после подключения. Прямой IP не шифруется RustDesk: используйте только доверенную локальную сеть или защищённую VPN. Не открывайте порт в публичный интернет.'),
-            ],
-          ),
-        ),
-      ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _dexAddressController,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(labelText: 'Номер компьютера или IP', errorText: _dexAddressError),
+                  onSubmitted: (_) => open(false),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(height: 38, child: ElevatedButton.icon(onPressed: () => open(false), icon: const Icon(Icons.monitor_outlined), label: const Text('Подключиться'))),
+                const SizedBox(height: 8),
+                SizedBox(height: 36, child: OutlinedButton.icon(onPressed: () => open(true), icon: const Icon(Icons.folder_open), label: const Text('Передача файлов'))),
+                const SizedBox(height: 10),
+                Text('Каждый новый сеанс требует подтверждения. Прямой IP — только доверенная LAN или защищённая VPN.', style: TextStyle(fontSize: 12, color: MyTheme.dexInfo(context))),
+                const SizedBox(height: 6),
+                Text('DEX Remote 1.1 • На базе RustDesk', style: TextStyle(fontSize: 11, color: MyTheme.dexNeutral(context))),
+              ],
+            ),
+          )),
+        );
+      },
     );
   }
 

@@ -436,14 +436,26 @@ impl Client {
         if config::is_incoming_only() && !is_switch_sides_back(conn_type, &interface).await {
             bail!("Incoming only mode");
         }
-        // DEX's direct-only mode must not silently fall back to a public
-        // rendezvous server or accept a public direct IP.
-        if crate::dex_direct_only() {
+        // Only private LAN/VPN IPs or numeric IDs on the explicitly configured
+        // DEX server. Never silently use a public IP or another rendezvous server.
+        if crate::is_dex_remote() {
             let ip = peer.parse::<std::net::IpAddr>().ok().or_else(|| {
                 peer.parse::<std::net::SocketAddr>().ok().map(|addr| addr.ip())
             });
-            if !ip.map(crate::dex_private_ip).unwrap_or(false) {
-                bail!("DEX Remote: use a private LAN or VPN IP address");
+            if let Some(ip) = ip {
+                if !crate::dex_private_ip(ip) {
+                    bail!("DEX Remote: direct IP must be a private LAN or VPN address");
+                }
+            } else {
+                if crate::dex_direct_only() {
+                    bail!("DEX Remote: configure a private ID server and its public key");
+                }
+                if peer.is_empty() || !peer.bytes().all(|b| b.is_ascii_digit()) {
+                    bail!("DEX Remote: enter a numeric computer ID");
+                }
+                if key != Config::get_option("key") || get_rs_pk(key).is_none() {
+                    bail!("DEX Remote: server public key is missing or invalid");
+                }
             }
         }
         // to-do: remember the port for each peer, so that we can retry easier
@@ -1700,6 +1712,7 @@ impl Client {
         let sign_pk = match sign_pk {
             Some(v) => v,
             None => {
+                if crate::is_dex_remote() { bail!("DEX Remote: unverified peer identity"); }
                 // No trusted peer identity (key-less deployment, or a blob that does not verify
                 // under our root), so no fingerprint binding is possible. Fall through like TCP's
                 // non-secure path with is_secured() false: bailing would only move the session to
@@ -1792,6 +1805,9 @@ impl Client {
             None => {
                 bail!("Reset by the peer");
             }
+        }
+        if crate::is_dex_remote() && !conn.is_secured() {
+            bail!("DEX Remote: encrypted ID connection required");
         }
         Ok(option_pk)
     }

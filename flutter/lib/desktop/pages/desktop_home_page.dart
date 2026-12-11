@@ -60,6 +60,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    if (bind.mainGetAppNameSync() == 'DEXRemote') return const ConnectionPage();
     final isIncomingOnly = bind.isIncomingOnly();
     return _buildBlock(
         child: Row(

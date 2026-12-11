@@ -200,7 +200,8 @@ pub fn core_main() -> Option<CoreMainAction> {
     }
 
     #[cfg(windows)]
-    if !crate::platform::is_installed()
+    if !crate::is_dex_remote()
+        && !crate::platform::is_installed()
         && args.is_empty()
         && _is_quick_support
         && !_is_elevate

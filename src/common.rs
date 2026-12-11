@@ -702,6 +702,7 @@ impl Drop for CheckTestNatType {
 }
 
 pub fn test_nat_type() {
+    if dex_direct_only() { return; }
     test_ipv6_sync();
     use std::sync::atomic::{AtomicBool, Ordering};
     std::thread::spawn(move || {
@@ -798,6 +799,11 @@ async fn test_nat_type_() -> ResultType<bool> {
 }
 
 pub async fn get_rendezvous_server(ms_timeout: u64) -> (String, Vec<String>, bool) {
+    if is_dex_remote() {
+        let server = Config::get_option("custom-rendezvous-server");
+        if dex_direct_only() { return (String::new(), Vec::new(), false); }
+        return (socket_client::check_port(&server, config::RENDEZVOUS_PORT), Vec::new(), true);
+    }
     #[cfg(any(target_os = "android", target_os = "ios"))]
     let (mut a, mut b) = get_rendezvous_server_(ms_timeout);
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -879,6 +885,7 @@ async fn test_rendezvous_server_() {
 }
 
 pub fn test_rendezvous_server() {
+    if dex_direct_only() { return; }
     std::thread::spawn(test_rendezvous_server_);
 }
 
@@ -1277,6 +1284,7 @@ pub fn get_custom_rendezvous_server(custom: String) -> String {
 
 #[inline]
 pub fn get_api_server(api: String, custom: String) -> String {
+    if is_dex_remote() { return String::new(); }
     if Config::no_register_device() {
         return "".to_owned();
     }
@@ -2165,6 +2173,9 @@ pub fn decode64<T: AsRef<[u8]>>(input: T) -> Result<Vec<u8>, base64::DecodeError
 }
 
 pub async fn get_key(sync: bool) -> String {
+    if is_dex_remote() {
+        return Config::get_option("key");
+    }
     #[cfg(windows)]
     if let Ok(lic) = crate::platform::windows::get_license_from_exe_name() {
         if !lic.key.is_empty() {
@@ -2522,7 +2533,8 @@ pub fn is_dex_remote() -> bool {
 }
 
 pub fn dex_direct_only() -> bool {
-    is_dex_remote() && Config::get_option("custom-rendezvous-server").is_empty()
+    is_dex_remote() && (Config::get_option("custom-rendezvous-server").trim().is_empty()
+        || get_rs_pk(&Config::get_option("key")).is_none())
 }
 
 /// Direct RustDesk IP sessions are not encrypted by RustDesk itself.
@@ -2553,7 +2565,7 @@ fn load_dex_profile() {
     {
         let mut settings = config::OVERWRITE_SETTINGS.write().unwrap();
         for (k, v) in [
-            ("approve-mode", "password"),
+            ("approve-mode", "click"),
             ("verification-method", "use-temporary-password"),
             ("temporary-password-length", "6"),
             ("allow-numeric-one-time-password", "Y"),
@@ -2582,6 +2594,7 @@ fn load_dex_profile() {
         let mut local = config::OVERWRITE_LOCAL_SETTINGS.write().unwrap();
         for (k, v) in [
             ("lang", "ru"),
+            ("theme", "system"),
             ("pre-elevate-service", "N"),
             ("enable-check-update", "N"),
             ("allow-auto-record-outgoing", "N"),

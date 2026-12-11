@@ -321,7 +321,7 @@ impl RendezvousMediator {
                 sleep(1.).await;
             }
         }
-        if !crate::dex_direct_only() {
+        if !crate::is_dex_remote() {
             crate::hbbs_http::sync::start();
         }
         #[cfg(target_os = "windows")]
@@ -347,12 +347,14 @@ impl RendezvousMediator {
             });
         }
         scrap::codec::test_av1();
-        // LAN/VPN operation needs no public rendezvous or relay service.
-        while crate::dex_direct_only() {
-            sleep(1.).await;
-        }
         *LAST_NOT_DEPLOYED_REGISTER.lock().await = None;
         loop {
+            // Re-evaluate configuration on every restart; no public fallback.
+            if crate::dex_direct_only() {
+                Config::reset_online();
+                sleep(1.).await;
+                continue;
+            }
             let timeout = Arc::new(RwLock::new(CONNECT_TIMEOUT));
             let conn_start_time = Instant::now();
             *SOLVING_PK_MISMATCH.lock().await = "".to_owned();
@@ -360,7 +362,11 @@ impl RendezvousMediator {
                 && !crate::platform::installing_service()
             {
                 let mut futs = Vec::new();
-                let servers = Config::get_rendezvous_servers();
+                let servers = if crate::is_dex_remote() {
+                    vec![Config::get_option("custom-rendezvous-server")]
+                } else {
+                    Config::get_rendezvous_servers()
+                };
                 SHOULD_EXIT.store(false, Ordering::SeqCst);
                 MANUAL_RESTARTED.store(false, Ordering::SeqCst);
                 for host in servers.clone() {
@@ -757,6 +763,9 @@ impl RendezvousMediator {
         webrtc_sdp_answer: String,
         meta: ConnectionMeta,
     ) -> ResultType<()> {
+        if crate::is_dex_remote() && !secure {
+            bail!("DEX Remote: unencrypted relay request rejected");
+        }
         let peer_addr = AddrMangle::decode(&socket_addr);
         log::info!(
             "create_relay requested from {:?}, relay_server: {}, uuid: {}, secure: {}",

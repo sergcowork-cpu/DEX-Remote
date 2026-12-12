@@ -292,7 +292,8 @@ void runConnectionManagerScreen() async {
     const DesktopServerPage(),
     MyTheme.currentThemeMode(),
   );
-  final hide = await bind.cmGetConfig(name: "hide_cm") == 'true';
+  final dex = bind.mainGetAppNameSync() == 'DEXRemote';
+  final hide = !dex && await bind.cmGetConfig(name: "hide_cm") == 'true';
   gFFI.serverModel.hideCm = hide;
   if (hide) {
     await hideCmWindow(isStartup: true);
@@ -300,13 +301,40 @@ void runConnectionManagerScreen() async {
     await showCmWindow(isStartup: true);
   }
   setResizable(false);
+  if (dex) await gFFI.serverModel.updateClientState();
   // Start the uni links handler and redirect links to Native, not for Flutter.
   listenUniLinks(handleByFlutter: false);
 }
 
 bool _isCmReadyToShow = false;
+bool get cmWindowReady => _isCmReadyToShow;
+bool _dexCmShowing = false;
 
 showCmWindow({bool isStartup = false}) async {
+  if (bind.mainGetAppNameSync() == 'DEXRemote') {
+    if (_dexCmShowing || (!isStartup && !_isCmReadyToShow)) return;
+    _dexCmShowing = true;
+    try {
+      if (isStartup) {
+        final options = getHiddenTitleBarWindowOptions(
+            size: kConnectionManagerWindowSizeClosedChat, center: true, alwaysOnTop: true);
+        await windowManager.waitUntilReadyToShow(options, null);
+        await windowManager.setTitle('DEX Remote — входящее подключение');
+        await windowManager.center();
+      }
+      await windowManager.setOpacity(1);
+      await windowManager.setAlwaysOnTop(true);
+      if (await windowManager.isMinimized()) await windowManager.restore();
+      await windowManager.show();
+      await windowManager.focus();
+      _isCmReadyToShow = true;
+    } catch (e) {
+      debugPrint('DEX CM show failed: $e');
+    } finally {
+      _dexCmShowing = false;
+    }
+    return;
+  }
   if (isStartup) {
     WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
         size: kConnectionManagerWindowSizeClosedChat, alwaysOnTop: true);
@@ -334,6 +362,11 @@ showCmWindow({bool isStartup = false}) async {
 }
 
 hideCmWindow({bool isStartup = false}) async {
+  if (bind.mainGetAppNameSync() == 'DEXRemote' &&
+      (!_isCmReadyToShow || _dexCmShowing ||
+          gFFI.serverModel.clients.any((c) => !c.authorized && !c.disconnected))) {
+    return;
+  }
   if (isStartup) {
     WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
         size: kConnectionManagerWindowSizeClosedChat);

@@ -1071,7 +1071,8 @@ class _CmControlPanel extends StatelessWidget {
   buildUnAuthorized(BuildContext context) {
     final bool canElevate = bind.cmCanElevate();
     final model = Provider.of<ServerModel>(context);
-    final showElevation = canElevate &&
+    final dex = bind.mainGetAppNameSync() == 'DEXRemote';
+    final showElevation = !dex && canElevate &&
         model.showElevation &&
         client.type_() == ClientType.remote &&
         bind.mainGetBuildinOption(
@@ -1109,10 +1110,10 @@ class _CmControlPanel extends StatelessWidget {
                       color: MyTheme.accent,
                       onClick: () {
                         handleAccept(context);
-                        windowManager.minimize();
+                        if (!dex) windowManager.minimize();
                       },
                       text: 'Accept',
-                      textColor: Colors.white,
+                      textColor: dex ? const Color(0xFF102C30) : Colors.white,
                     ),
                   ],
                 ),

@@ -40,6 +40,8 @@ class ServerModel with ChangeNotifier {
   bool _allowNumericOneTimePassword = false;
   String _approveMode = "";
   int _zeroClientLengthCounter = 0;
+  bool _dexCmPolling = false;
+  final Stopwatch _dexCmStartup = Stopwatch()..start();
 
   late String _emptyIdShow;
   late final IDTextEditingController _serverId;
@@ -82,7 +84,7 @@ class ServerModel with ChangeNotifier {
     return _verificationMethod;
   }
 
-  String get approveMode => _approveMode;
+  String get approveMode => bind.mainGetAppNameSync() == 'DEXRemote' ? 'click' : _approveMode;
 
   setVerificationMethod(String method) async {
     await bind.mainSetOption(key: kOptionVerificationMethod, value: method);
@@ -150,6 +152,33 @@ class ServerModel with ChangeNotifier {
     */
 
     timerCallback() async {
+      if (desktopType == DesktopType.cm && bind.mainGetAppNameSync() == 'DEXRemote') {
+        if (_dexCmPolling) return;
+        _dexCmPolling = true;
+        try {
+          final res = await bind.cmCheckClientsLength(length: _clients.length);
+          if (res != null) await updateClientState(res);
+          if (_clients.any((c) => !c.authorized && !c.disconnected)) {
+            _zeroClientLengthCounter = 0;
+            cmHiddenTimer?.cancel();
+            cmHiddenTimer = null;
+            if (cmWindowReady && (await windowManager.isMinimized() ||
+                !(await windowManager.isVisible()) || await windowManager.getOpacity() != 1)) {
+              await showCmWindow();
+            }
+          } else if (_clients.isEmpty && cmWindowReady &&
+              _dexCmStartup.elapsed > const Duration(seconds: 30)) {
+            if (++_zeroClientLengthCounter >= 12) await windowManager.close();
+          } else {
+            _zeroClientLengthCounter = 0;
+          }
+        } catch (e) {
+          debugPrint('DEX CM polling failed: $e');
+        } finally {
+          _dexCmPolling = false;
+        }
+        return;
+      }
       final connectionStatus =
           jsonDecode(await bind.mainGetConnectStatus()) as Map<String, dynamic>;
       final statusNum = connectionStatus['status_num'] as int;
@@ -497,7 +526,7 @@ class ServerModel with ChangeNotifier {
   // force
   updateClientState([String? json]) async {
     if (isTest) return;
-    var res = await bind.cmGetClientsState();
+    var res = json ?? await bind.cmGetClientsState();
     List<dynamic> clientsJson;
     try {
       clientsJson = jsonDecode(res);
@@ -520,7 +549,13 @@ class ServerModel with ChangeNotifier {
       }
     }
     if (desktopType == DesktopType.cm) {
-      if (_clients.isEmpty) {
+      if (bind.mainGetAppNameSync() == 'DEXRemote') {
+        if (_clients.any((c) => !c.authorized && !c.disconnected)) {
+          cmHiddenTimer?.cancel();
+          cmHiddenTimer = null;
+          await showCmWindow();
+        }
+      } else if (_clients.isEmpty) {
         hideCmWindow();
       } else if (!hideCm) {
         showCmWindow();
@@ -567,6 +602,10 @@ class ServerModel with ChangeNotifier {
         tabController.remove(index_disconnected);
       }
       if (desktopType == DesktopType.cm && !hideCm) {
+        if (bind.mainGetAppNameSync() == 'DEXRemote' && !client.authorized) {
+          cmHiddenTimer?.cancel();
+          cmHiddenTimer = null;
+        }
         showCmWindow();
       }
       scrollToBottom();
@@ -586,10 +625,10 @@ class ServerModel with ChangeNotifier {
         onTap: () {},
         page: desktop.buildConnectionCard(client)));
     Future.delayed(Duration.zero, () async {
-      if (!hideCm) windowOnTop(null);
+      if (!hideCm && bind.mainGetAppNameSync() != 'DEXRemote') windowOnTop(null);
     });
     // Only do the hidden task when on Desktop.
-    if (client.authorized && isDesktop) {
+    if (client.authorized && isDesktop && bind.mainGetAppNameSync() != 'DEXRemote') {
       cmHiddenTimer = Timer(const Duration(seconds: 3), () {
         if (!hideCm) windowManager.minimize();
         cmHiddenTimer = null;

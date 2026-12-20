@@ -33,5 +33,6 @@ jobs:
           curl -fsS -X POST http://127.0.0.1:21120/v1/register -H 'Content-Type: application/json' -d '{"id":"SMOKE-TEST-01","name":"CI"}' | grep -q '"ok": true'
           curl -fsS http://127.0.0.1:8080/admin/data | grep -q 'SMOKE-TEST-01'
           curl -fsS -X POST http://127.0.0.1:8080/admin/policy -H 'Content-Type: application/json' -d '{"require_registration_key":true,"require_relay_key":false}' | grep -q '"ok": true'
-          curl -fsS -X POST http://127.0.0.1:21120/v1/register -H 'Content-Type: application/json' -d '{"id":"SMOKE-TEST-02","name":"DENIED"}' -o "$RUNNER_TEMP/denied.json" -w '%{http_code}' | grep -q 403
+          status=$(curl -sS -X POST http://127.0.0.1:21120/v1/register -H 'Content-Type: application/json' -d '{"id":"SMOKE-TEST-02","name":"DENIED"}' -o "$RUNNER_TEMP/denied.json" -w '%{http_code}')
+          test "$status" = "403"
           cat "$RUNNER_TEMP/dex.log"

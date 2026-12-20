@@ -1,22 +1,22 @@
-# DEX Remote rendezvous + relay server (RustDesk OSS protocol compatible).
-# Keep ./data private: it contains the server private key.
 services:
   hbbs:
     image: ghcr.io/rustdesk/rustdesk-server:1.1.16
     container_name: dex-hbbs
     command: ["hbbs", "-r", "${DEX_SERVER_HOST}:21117", "-k", "_"]
     network_mode: host
-    volumes:
-      - ./data:/root
+    volumes: ["./data:/root"]
     restart: unless-stopped
-    stop_grace_period: 30s
-
   hbbr:
     image: ghcr.io/rustdesk/rustdesk-server:1.1.16
     container_name: dex-hbbr
     command: ["hbbr", "-k", "_"]
     network_mode: host
-    volumes:
-      - ./data:/root
+    volumes: ["./data:/root"]
     restart: unless-stopped
-    stop_grace_period: 30s
+  access-manager:
+    build: {context: ., dockerfile: Dockerfile.access}
+    container_name: dex-access-manager
+    network_mode: host
+    environment: {DEX_DB: /opt/dex/data/dex-access.sqlite3}
+    volumes: ["./data:/opt/dex/data"]
+    restart: unless-stopped

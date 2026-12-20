@@ -89,7 +89,6 @@ jobs:
         with:
           ref: dex-remote-1.0
           path: dex-source
-          sparse-checkout: dex-server/patch_server_access.py
       - name: Install native build dependencies
         run: |
           sudo apt-get update

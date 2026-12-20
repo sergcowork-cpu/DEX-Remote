@@ -80,15 +80,29 @@ jobs:
           path: server-src
           submodules: recursive
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            server-src -> target
+      - name: Checkout DEX policy patch
+        uses: actions/checkout@v4
+        with:
+          ref: dex-remote-1.0
+          path: dex-source
+          sparse-checkout: dex-server/patch_server_access.py
       - name: Install native build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config cmake protobuf-compiler libclang-dev libsodium-dev libsqlite3-dev libssl-dev
+      - name: Apply DEX access-policy integration
+        run: python3 dex-source/dex-server/patch_server_access.py server-src
       - name: Build server binaries
         working-directory: server-src
         env:
           DATABASE_URL: sqlite://./db_v2.sqlite3
-        run: cargo build --locked --release --all-features --bins
+        run: |
+          cargo build --locked --release --all-features --bins
+          cargo test --locked --all-features --lib
       - name: Verify binaries
         run: |
           test -x server-src/target/release/hbbs
@@ -134,7 +148,7 @@ jobs:
             echo "RUSTDESK_SERVER_COMMIT=691a45e851f68fd7144d5936990a7f7eab9278b4"
             echo "TARGET=linux/amd64"
             echo "BUILT_BY=GitHub Actions"
-            echo "NOTE=Upstream hbbs/hbbr binaries; DEX key-policy enforcement is not yet integrated into the protocol."
+            echo "DEX_ACCESS_POLICY=hbbs and hbbr patched to enforce initiator Relay grants through loopback Access Manager"
           } > dex-server/BUILD-METADATA.txt
       - name: Package and checksum server
         run: |

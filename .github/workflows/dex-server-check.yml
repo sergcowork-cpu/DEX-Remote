@@ -1,0 +1,37 @@
+name: DEX Server checks
+on:
+  push:
+    branches: [dex-remote-1.0]
+    paths:
+      - 'dex-server/**'
+      - '.github/workflows/dex-server-check.yml'
+  workflow_dispatch:
+jobs:
+  access-manager:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile Python
+        run: python -m py_compile dex-server/access_manager.py
+      - name: Smoke test API and admin UI
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dex-data"
+          DEX_DB="$RUNNER_TEMP/dex-data/test.sqlite3" python dex-server/access_manager.py > "$RUNNER_TEMP/dex.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:8080/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/ | grep -q 'DEX Server'
+          curl -fsS http://127.0.0.1:21120/v1/policy | grep -q '"require_registration_key": false'
+          curl -fsS -X POST http://127.0.0.1:21120/v1/register -H 'Content-Type: application/json' -d '{"id":"SMOKE-TEST-01","name":"CI"}' | grep -q '"ok": true'
+          curl -fsS http://127.0.0.1:8080/admin/data | grep -q 'SMOKE-TEST-01'
+          curl -fsS -X POST http://127.0.0.1:8080/admin/policy -H 'Content-Type: application/json' -d '{"require_registration_key":true,"require_relay_key":false}' | grep -q '"ok": true'
+          curl -fsS -X POST http://127.0.0.1:21120/v1/register -H 'Content-Type: application/json' -d '{"id":"SMOKE-TEST-02","name":"DENIED"}' -o "$RUNNER_TEMP/denied.json" -w '%{http_code}' | grep -q 403
+          cat "$RUNNER_TEMP/dex.log"

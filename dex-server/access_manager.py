@@ -105,4 +105,4 @@ class H(BaseHTTPRequestHandler):
 def serve(host,port,kind):
  cls=type("DEX"+kind,(H,),{"kind":kind});ThreadingHTTPServer((host,port),cls).serve_forever()
 if __name__=="__main__":
- init();threading.Thread(target=serve,args=("127.0.0.1",8080,"admin"),daemon=True).start();serve("0.0.0.0",21120,"api")
+ init();threading.Thread(target=serve,args=("127.0.0.1",8080,"admin"),daemon=True).start();serve("127.0.0.1",21120,"api")

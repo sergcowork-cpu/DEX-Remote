@@ -8,7 +8,7 @@
 
 Админка слушает только 127.0.0.1:8080. На ПК администратора: ssh -N -L 8080:127.0.0.1:8080 USER@VPS_IP, затем открыть http://127.0.0.1:8080. Не открывать 8080 в firewall.
 
-Открыть TCP 21115,21116,21117,21120 и UDP 21116. 21120 — клиентский API.
+Открыть TCP 21115,21116,21117 и UDP 21116. API Access Manager пока слушает только 127.0.0.1:21120 и не доступен извне. Не открывать 21120 до добавления клиентской аутентификации и сетевого enforcement.
 
 Управление: sudo docker compose ps; sudo docker compose logs -f; sudo docker compose restart; sudo docker compose stop; sudo docker compose start; sudo docker compose down; sudo bash status.sh; sudo bash update.sh; sudo bash backup.sh.
 

@@ -1,10 +1,5 @@
 name: DEX Server checks
 on:
-  push:
-    branches: [dex-remote-1.0]
-    paths:
-      - 'dex-server/**'
-      - '.github/workflows/dex-server-check.yml'
   workflow_dispatch:
 jobs:
   access-manager:

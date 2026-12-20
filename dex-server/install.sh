@@ -13,4 +13,4 @@ docker compose up -d
 docker compose ps
 echo "Public key:"; for i in {1..20}; do [[ -s data/id_ed25519.pub ]] && break; sleep 1; done
 [[ -s data/id_ed25519.pub ]] && cat data/id_ed25519.pub || echo "Not generated; inspect hbbs logs."
-echo "Open TCP 21115,21116,21117,21120 and UDP 21116. Do NOT expose 8080."
+echo "Open TCP 21115,21116,21117 and UDP 21116. API 21120 is loopback-only for now. Do NOT expose 21120 or 8080."

@@ -1,0 +1,6 @@
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /opt/dex
+COPY access_manager.py .
+EXPOSE 21120
+CMD ["python3","/opt/dex/access_manager.py"]

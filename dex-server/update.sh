@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 cd "$(dirname "$0")"
-if [[ $EUID -ne 0 ]]; then echo "Run with: sudo bash update.sh"; exit 1; fi
-[[ -f .env ]] || { echo ".env missing; run install.sh first"; exit 1; }
-docker compose pull
+[[ $EUID -eq 0 ]] || exit 1
+[[ -f .env ]] || { echo ".env missing"; exit 1; }
+docker compose build access-manager
+docker compose pull hbbs hbbr
 docker compose up -d
 docker compose ps

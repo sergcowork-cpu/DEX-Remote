@@ -51,6 +51,18 @@ jobs:
           key=$(cat "$RUNNER_TEMP/key.txt")
           curl -fsS -X POST http://127.0.0.1:21120/v1/register -H 'Content-Type: application/json' -d "{\"id\":\"CI-KEYED-01\",\"name\":\"Keyed\",\"key\":\"$key\"}" | grep -q '"ok": true'
           curl -fsS -X POST http://127.0.0.1:21120/v1/authorize -H 'Content-Type: application/json' -d '{"id":"CI-KEYED-01","action":"registration"}' | grep -q '"allowed": true'
+          curl -fsS -X POST http://127.0.0.1:8080/admin/policy -H 'Content-Type: application/json' -d '{"require_registration_key":false,"require_relay_key":true}' | grep -q '"ok": true'
+          status=$(curl -sS -X POST http://127.0.0.1:21120/v1/authorize -H 'Content-Type: application/json' -d '{"id":"CI-OPEN-01","action":"relay"}' -o "$RUNNER_TEMP/open-relay.json" -w '%{http_code}')
+          test "$status" = "403"
+          curl -fsS -X POST http://127.0.0.1:21120/v1/authorize -H 'Content-Type: application/json' -d '{"id":"CI-KEYED-01","action":"relay"}' | grep -q '"allowed": true'
+          curl -fsS -X POST http://127.0.0.1:8080/admin/keys -H 'Content-Type: application/json' -d '{"kind":"relay","count":1,"comment":"CI relay"}' > "$RUNNER_TEMP/relay-key.json"
+          python -c "import json; d=json.load(open('$RUNNER_TEMP/relay-key.json')); open('$RUNNER_TEMP/relay-key.txt','w').write(d['keys'][0])"
+          relay_key=$(cat "$RUNNER_TEMP/relay-key.txt")
+          curl -fsS -X POST http://127.0.0.1:21120/v1/register -H 'Content-Type: application/json' -d "{\"id\":\"CI-RELAY-01\",\"name\":\"Relay key\",\"key\":\"$relay_key\"}" | grep -q '"ok": true'
+          curl -fsS -X POST http://127.0.0.1:21120/v1/authorize -H 'Content-Type: application/json' -d '{"id":"CI-RELAY-01","action":"relay"}' | grep -q '"allowed": true'
+          curl -fsS -X POST http://127.0.0.1:8080/admin/revoke-computer -H 'Content-Type: application/json' -d '{"id":"CI-KEYED-01"}' | grep -q '"ok": true'
+          status=$(curl -sS -X POST http://127.0.0.1:21120/v1/authorize -H 'Content-Type: application/json' -d '{"id":"CI-KEYED-01","action":"relay"}' -o "$RUNNER_TEMP/revoked.json" -w '%{http_code}')
+          test "$status" = "403"
           cat "$RUNNER_TEMP/dex.log"
   build-server:
     name: Build hbbs and hbbr on GitHub

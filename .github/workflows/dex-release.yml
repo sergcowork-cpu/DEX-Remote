@@ -11,6 +11,9 @@ on:
       - '.github/workflows/dex-release.yml'
       - '.github/workflows/dex-windows.yml'
   workflow_dispatch:
+concurrency:
+  group: dex-unified-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read

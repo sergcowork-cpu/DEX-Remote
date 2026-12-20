@@ -109,7 +109,11 @@ class H(BaseHTTPRequestHandler):
       cid=str(d.get("id",""))[:128];action=d.get("action","registration")
       if action not in ("registration","relay"):raise ValueError("invalid action")
       comp=c.execute("SELECT revoked FROM computers WHERE id=?",(cid,)).fetchone();g=c.execute("SELECT registration,relay,source FROM grants WHERE computer_id=?",(cid,)).fetchone()
-      allowed=bool(comp and not comp["revoked"]) and (val(c,"require_"+action+"_key")!="1" or bool(g and g[action] and g["source"]!="open"))
+      required=val(c,"require_"+action+"_key")=="1"
+      # Open policy permits legacy clients with no DEX identity. Revoked known
+      # computers are still denied; once policy is enabled, a registered grant
+      # is mandatory.
+      allowed=(not comp or not comp["revoked"]) and (not required or bool(comp and g and g[action] and g["source"]!="open"))
       self.out(200 if allowed else 403,{"allowed":allowed,"action":action});return
   except (ValueError,KeyError,TypeError) as e:self.out(400,{"error":str(e)});return
   except Exception:self.out(500,{"error":"internal"});return

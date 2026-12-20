@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Apply the DEX access-policy integration to the pinned RustDesk server source.
-
-The patch intentionally uses existing protobuf fields so the pinned hbb_common
-submodule does not need to be forked. DEX identity is carried in switch_code
-(rendezvous request) and as a suffix of licence_key (hbbr request).
-"""
+"""Apply DEX Access Manager enforcement to the pinned RustDesk server source."""
 from pathlib import Path
 import sys
 
@@ -24,17 +19,15 @@ def replace_once(path: Path, old: str, new: str, label: str) -> None:
 
 
 rv_helper = r'''
-// DEX access checks run against the loopback-only Access Manager API. A missing
-// API is a fail-closed condition: the server must not silently bypass an enabled policy.
-async fn dex_relay_authorized(id: &str) -> bool {
-    let id = id.to_owned();
+// DEX Access Manager is loopback-only. A missing API is fail-closed.
+async fn dex_api_post(path: &str, body: serde_json::Value) -> bool {
+    let path = path.to_owned();
     tokio::task::spawn_blocking(move || {
         let api = std::env::var("DEX_ACCESS_API")
             .unwrap_or_else(|_| "http://127.0.0.1:21120".to_owned());
-        let body = serde_json::json!({"id": id, "action": "relay"}).to_string();
-        minreq::post(format!("{}/v1/authorize", api.trim_end_matches('/')))
+        minreq::post(format!("{}{}", api.trim_end_matches('/'), path))
             .with_header("Content-Type", "application/json")
-            .with_body(body)
+            .with_body(body.to_string())
             .with_timeout(3)
             .send()
             .map(|response| response.status_code == 200)
@@ -42,6 +35,14 @@ async fn dex_relay_authorized(id: &str) -> bool {
     })
     .await
     .unwrap_or(false)
+}
+
+async fn dex_register_device(id: &str) -> bool {
+    dex_api_post("/v1/register", serde_json::json!({"id": id, "name": id, "key": ""})).await
+}
+
+async fn dex_relay_authorized(id: &str) -> bool {
+    dex_api_post("/v1/authorize", serde_json::json!({"id": id, "action": "relay"})).await
 }
 
 fn split_dex_switch_code(value: &str) -> (String, String) {
@@ -61,7 +62,45 @@ replace_once(
     "rendezvous helper insertion",
 )
 
-old_branch = r'''                Some(rendezvous_message::Union::RequestRelay(rf)) => {
+old_peer = r'''                Some(rendezvous_message::Union::RegisterPeer(rp)) => {
+                    // B registered
+                    if !rp.id.is_empty() && rp.id.len() <= MAX_PEER_ID_LEN {
+                        log::trace!("New peer registered: {:?} {:?}", &rp.id, &addr);
+                        self.update_addr(rp.id, addr, socket).await?;'''
+new_peer = r'''                Some(rendezvous_message::Union::RegisterPeer(rp)) => {
+                    // Keep the DEX computer inventory current even when the client reuses
+                    // a previously confirmed public key and therefore skips RegisterPk.
+                    if !rp.id.is_empty() && rp.id.len() <= MAX_PEER_ID_LEN {
+                        if !dex_register_device(&rp.id).await {
+                            log::warn!("DEX registration denied or Access Manager unavailable for {}", rp.id);
+                            let mut response = RendezvousMessage::new();
+                            response.set_register_peer_response(RegisterPeerResponse {
+                                request_pk: true,
+                                ..Default::default()
+                            });
+                            socket.send(&response, addr).await?;
+                            return Ok(());
+                        }
+                        log::trace!("New peer registered: {:?} {:?}", &rp.id, &addr);
+                        self.update_addr(rp.id, addr, socket).await?;'''
+replace_once(rv_path, old_peer, new_peer, "RegisterPeer inventory hook")
+
+old_pk = r'''                    let id = rk.id;
+                    let ip = addr.ip().to_string();
+                    if id.len() < 6 || id.len() > MAX_PEER_ID_LEN {
+                        return send_rk_res(socket, addr, UUID_MISMATCH).await;
+                    } else if !self.check_ip_blocker(&ip, &id).await {'''
+new_pk = r'''                    let id = rk.id;
+                    let ip = addr.ip().to_string();
+                    if id.len() < 6 || id.len() > MAX_PEER_ID_LEN {
+                        return send_rk_res(socket, addr, UUID_MISMATCH).await;
+                    } else if !dex_register_device(&id).await {
+                        log::warn!("DEX registration denied or Access Manager unavailable for {}", id);
+                        return send_rk_res(socket, addr, register_pk_response::Result::NOT_SUPPORT).await;
+                    } else if !self.check_ip_blocker(&ip, &id).await {'''
+replace_once(rv_path, old_pk, new_pk, "RegisterPk policy hook")
+
+old_relay = r'''                Some(rendezvous_message::Union::RequestRelay(rf)) => {
                     if let Err(err) = validate_relay_uuid(&rf.uuid) {
                         log::warn!(
                             "Drop RequestRelay from {addr}: {err} (length {})",
@@ -81,7 +120,7 @@ old_branch = r'''                Some(rendezvous_message::Union::RequestRelay(rf
                     }
                     return true;
                 }'''
-new_branch = r'''                Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
+new_relay = r'''                Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
                     if let Err(err) = validate_relay_uuid(&rf.uuid) {
                         log::warn!(
                             "Drop RequestRelay from {addr}: {err} (length {})",
@@ -102,7 +141,6 @@ new_branch = r'''                Some(rendezvous_message::Union::RequestRelay(mu
                         Self::send_to_sink(sink, response).await;
                         return true;
                     }
-                    // Strip the DEX identity envelope before forwarding the original switch code.
                     rf.switch_code = original_switch_code;
                     // there maybe several attempt, so sink can be none
                     if let Some(sink) = sink.take() {
@@ -116,11 +154,11 @@ new_branch = r'''                Some(rendezvous_message::Union::RequestRelay(mu
                     }
                     return true;
                 }'''
-replace_once(rv_path, old_branch, new_branch, "RequestRelay branch")
+replace_once(rv_path, old_relay, new_relay, "RequestRelay policy hook")
 
 relay_helper = r'''
-// hbbr independently enforces the initiator's DEX Relay grant. The responder leg
-// has no target id and is deliberately not required to hold a Relay grant.
+// hbbr independently checks the initiator. The responder leg has an empty id
+// and is intentionally exempt under the agreed initiator-only Relay policy.
 async fn dex_relay_authorized(id: &str) -> bool {
     let id = id.to_owned();
     tokio::task::spawn_blocking(move || {
@@ -148,7 +186,7 @@ replace_once(
     relay_path,
     "async fn make_pair_(",
     relay_helper + "\nasync fn make_pair_(",
-    "relay helper insertion",
+    "hbbr helper insertion",
 )
 
 old_check = r'''                if !key.is_empty() && rf.licence_key != key {
@@ -167,6 +205,6 @@ new_check = r'''                let (server_licence_key, dex_initiator_id) =
                     return;
                 }
                 if !rf.uuid.is_empty() {'''
-replace_once(relay_path, old_check, new_check, "hbbr licence check")
+replace_once(relay_path, old_check, new_check, "hbbr licence and Relay policy hook")
 
-print("DEX access-policy patch applied successfully")
+print("DEX Access Manager registration and initiator-only Relay enforcement applied")

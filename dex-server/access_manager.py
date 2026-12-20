@@ -95,21 +95,21 @@ class H(BaseHTTPRequestHandler):
       key_kinds="('registration','full')" if reg_required else "('registration','relay','full')"
       if code:
        k=c.execute("SELECT * FROM keys WHERE hash=? AND revoked=0 AND uses<max_uses AND kind IN "+key_kinds,(hashlib.sha256(code.strip().upper().encode()).hexdigest(),)).fetchone()
-      g=c.execute("SELECT registration,relay FROM grants WHERE computer_id=?",(cid,)).fetchone()
-      if reg_required and not k and not (g and g["registration"]):log(c,"registration_denied",cid);c.commit();self.out(403,{"error":"key required"});return
+      g=c.execute("SELECT registration,relay,source FROM grants WHERE computer_id=?",(cid,)).fetchone()
+      if reg_required and not k and not (g and g["registration"] and g["source"]!="open"):log(c,"registration_denied",cid);c.commit();self.out(403,{"error":"key required"});return
       now=int(time.time());c.execute("INSERT INTO computers(id,name,first_seen,last_seen) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,last_seen=excluded.last_seen",(cid,name,now,now))
       if k:
        relay_grant=1 if k["kind"] in ("full","relay") else 0
        c.execute("UPDATE keys SET uses=uses+1 WHERE id=?",(k["id"],))
        c.execute("INSERT INTO grants(computer_id,registration,relay,source,updated) VALUES(?,1,?,'key',?) ON CONFLICT(computer_id) DO UPDATE SET registration=1,relay=MAX(relay,excluded.relay),source='key',updated=excluded.updated",(cid,relay_grant,now))
       elif not reg_required:
-       c.execute("INSERT INTO grants(computer_id,registration,relay,source,updated) VALUES(?,1,0,'open',?) ON CONFLICT(computer_id) DO UPDATE SET registration=1,source='open',updated=excluded.updated",(cid,now))
+       c.execute("INSERT OR IGNORE INTO grants(computer_id,registration,relay,source,updated) VALUES(?,1,0,'open',?)",(cid,now))
       log(c,"registered",cid);c.commit();self.out(200,{"ok":True,"id":cid});return
      if p=="/v1/authorize":
       cid=str(d.get("id",""))[:128];action=d.get("action","registration")
       if action not in ("registration","relay"):raise ValueError("invalid action")
-      comp=c.execute("SELECT revoked FROM computers WHERE id=?",(cid,)).fetchone();g=c.execute("SELECT registration,relay FROM grants WHERE computer_id=?",(cid,)).fetchone()
-      allowed=bool(comp and not comp["revoked"]) and (val(c,"require_"+action+"_key")!="1" or bool(g and g[action]))
+      comp=c.execute("SELECT revoked FROM computers WHERE id=?",(cid,)).fetchone();g=c.execute("SELECT registration,relay,source FROM grants WHERE computer_id=?",(cid,)).fetchone()
+      allowed=bool(comp and not comp["revoked"]) and (val(c,"require_"+action+"_key")!="1" or bool(g and g[action] and g["source"]!="open"))
       self.out(200 if allowed else 403,{"allowed":allowed,"action":action});return
   except (ValueError,KeyError,TypeError) as e:self.out(400,{"error":str(e)});return
   except Exception:self.out(500,{"error":"internal"});return

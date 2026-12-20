@@ -1,14 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 cd "$(dirname "$0")"
-if [[ $EUID -ne 0 ]]; then echo "Run with: sudo bash status.sh"; exit 1; fi
+[[ $EUID -eq 0 ]] || { echo "Run: sudo bash status.sh"; exit 1; }
 docker compose ps
-echo
-docker compose logs --tail=80 hbbs hbbr
-echo
-if [[ -s data/id_ed25519.pub ]]; then
-  echo "Public key:"
-  cat data/id_ed25519.pub
-else
-  echo "Public key file not found: data/id_ed25519.pub"
-fi
+docker compose logs --tail=60 hbbs hbbr access-manager
+ss -lntup | grep -E '21115|21116|21117|21120|8080' || true
+[[ -s data/id_ed25519.pub ]] && cat data/id_ed25519.pub || true

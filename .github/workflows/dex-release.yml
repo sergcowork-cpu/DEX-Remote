@@ -127,6 +127,15 @@ jobs:
           docker run --rm --entrypoint /usr/local/bin/hbbr dex-server:ci --help
           docker build -f dex-server/Dockerfile.access -t dex-access-manager:ci dex-server
           docker run --rm dex-access-manager:ci python -m py_compile /opt/dex/access_manager.py
+      - name: Record reproducible build metadata
+        run: |
+          {
+            echo "DEX_REMOTE_COMMIT=$GITHUB_SHA"
+            echo "RUSTDESK_SERVER_COMMIT=691a45e851f68fd7144d5936990a7f7eab9278b4"
+            echo "TARGET=linux/amd64"
+            echo "BUILT_BY=GitHub Actions"
+            echo "NOTE=Upstream hbbs/hbbr binaries; DEX key-policy enforcement is not yet integrated into the protocol."
+          } > dex-server/BUILD-METADATA.txt
       - name: Package and checksum server
         run: |
           mkdir -p dist

@@ -264,6 +264,10 @@ jobs:
 
       - name: Build Windows portable payload
         shell: pwsh
+        env:
+          # Set GitHub Actions secret DEX_SERVER_PUBLIC_KEY to the VPS id_ed25519.pub
+          # after the server is installed. Only the public key is safe to embed.
+          DEX_SERVER_PUBLIC_KEY: ${{ secrets.DEX_SERVER_PUBLIC_KEY }}
         run: |
           python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec ${{ matrix.job.build-args }}
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

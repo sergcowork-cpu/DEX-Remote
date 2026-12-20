@@ -2175,6 +2175,13 @@ pub fn decode64<T: AsRef<[u8]>>(input: T) -> Result<Vec<u8>, base64::DecodeError
 
 pub async fn get_key(sync: bool) -> String {
     if is_dex_remote() {
+        // Variant A: the VPS public key is injected at build time by CI.
+        // Never embed the private key. Empty/unconfigured builds retain the
+        // existing per-installation key setting for development and bootstrap.
+        let embedded = option_env!("DEX_SERVER_PUBLIC_KEY").unwrap_or("").trim();
+        if !embedded.is_empty() {
+            return embedded.to_owned();
+        }
         return Config::get_option("key");
     }
     #[cfg(windows)]

@@ -1,20 +1,22 @@
-# DEX Remote server profile. RustDesk Server OSS, pinned for repeatability.
-# Review upstream security updates before exposing to the Internet.
-# Install Docker Engine and Docker Compose on a Linux VPS first.
+# DEX Remote rendezvous + relay server (RustDesk OSS protocol compatible).
+# Keep ./data private: it contains the server private key.
 services:
   hbbs:
     image: ghcr.io/rustdesk/rustdesk-server:1.1.16
-    command: ["hbbs", "-k", "_"]
+    container_name: dex-hbbs
+    command: ["hbbs", "-r", "${DEX_SERVER_HOST}:21117", "-k", "_"]
     network_mode: host
     volumes:
       - ./data:/root
     restart: unless-stopped
+    stop_grace_period: 30s
+
   hbbr:
     image: ghcr.io/rustdesk/rustdesk-server:1.1.16
+    container_name: dex-hbbr
     command: ["hbbr", "-k", "_"]
     network_mode: host
     volumes:
       - ./data:/root
     restart: unless-stopped
-    depends_on:
-      - hbbs
+    stop_grace_period: 30s

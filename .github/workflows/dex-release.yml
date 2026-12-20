@@ -29,7 +29,9 @@ jobs:
         with:
           python-version: '3.12'
       - name: Compile
-        run: python -m py_compile dex-server/access_manager.py
+        run: |
+          python -m py_compile dex-server/access_manager.py
+          python -m py_compile dex-server/patch_server_access.py
       - name: Run API smoke tests
         shell: bash
         run: |
@@ -45,6 +47,7 @@ jobs:
           curl -fsS http://127.0.0.1:8080/ | grep -q 'DEX Server'
           curl -fsS http://127.0.0.1:21120/v1/policy | grep -q '"require_registration_key": false'
           curl -fsS -X POST http://127.0.0.1:21120/v1/register -H 'Content-Type: application/json' -d '{"id":"CI-OPEN-01","name":"Open client"}' | grep -q '"ok": true'
+          curl -fsS -X POST http://127.0.0.1:21120/v1/authorize -H 'Content-Type: application/json' -d '{"id":"CI-LEGACY-OPEN","action":"relay"}' | grep -q '"allowed": true'
           curl -fsS http://127.0.0.1:8080/admin/data | grep -q 'CI-OPEN-01'
           curl -fsS -X POST http://127.0.0.1:8080/admin/policy -H 'Content-Type: application/json' -d '{"require_registration_key":true,"require_relay_key":false}' | grep -q '"ok": true'
           status=$(curl -sS -X POST http://127.0.0.1:21120/v1/register -H 'Content-Type: application/json' -d '{"id":"CI-DENIED-01","name":"Denied"}' -o "$RUNNER_TEMP/denied.json" -w '%{http_code}')
@@ -56,6 +59,8 @@ jobs:
           curl -fsS -X POST http://127.0.0.1:21120/v1/authorize -H 'Content-Type: application/json' -d '{"id":"CI-KEYED-01","action":"registration"}' | grep -q '"allowed": true'
           curl -fsS -X POST http://127.0.0.1:8080/admin/policy -H 'Content-Type: application/json' -d '{"require_registration_key":false,"require_relay_key":true}' | grep -q '"ok": true'
           status=$(curl -sS -X POST http://127.0.0.1:21120/v1/authorize -H 'Content-Type: application/json' -d '{"id":"CI-OPEN-01","action":"relay"}' -o "$RUNNER_TEMP/open-relay.json" -w '%{http_code}')
+          test "$status" = "403"
+          status=$(curl -sS -X POST http://127.0.0.1:21120/v1/authorize -H 'Content-Type: application/json' -d '{"id":"CI-LEGACY-OPEN","action":"relay"}' -o "$RUNNER_TEMP/legacy-relay.json" -w '%{http_code}')
           test "$status" = "403"
           curl -fsS -X POST http://127.0.0.1:21120/v1/authorize -H 'Content-Type: application/json' -d '{"id":"CI-KEYED-01","action":"relay"}' | grep -q '"allowed": true'
           curl -fsS -X POST http://127.0.0.1:8080/admin/keys -H 'Content-Type: application/json' -d '{"kind":"relay","count":1,"comment":"CI relay"}' > "$RUNNER_TEMP/relay-key.json"

@@ -120,7 +120,10 @@ jobs:
         run: |
           docker compose -f dex-server/compose.yml config
           docker build -f dex-server/Dockerfile.server -t dex-server:ci dex-server
+          docker run --rm dex-server:ci --help
+          docker run --rm --entrypoint /usr/local/bin/hbbr dex-server:ci --help
           docker build -f dex-server/Dockerfile.access -t dex-access-manager:ci dex-server
+          docker run --rm dex-access-manager:ci python -m py_compile /opt/dex/access_manager.py
       - name: Package and checksum server
         run: |
           mkdir -p dist

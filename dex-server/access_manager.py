@@ -25,11 +25,12 @@ PAGE="""<!doctype html><meta charset=utf-8><meta name=viewport content='width=de
 var pcs=[];async function api(p,d){var r=await fetch(p,d?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}:{});var x=await r.json();if(!r.ok)throw Error(x.error||r.status);return x}
 function say(s){document.getElementById('msg').textContent=s}
 async function load(){try{var x=await api('/admin/data');pcs=x.computers;reg.checked=x.policy.require_registration_key;relay.checked=x.policy.require_relay_key;render();keys.innerHTML=x.keys.map(function(k){return '<tr><td>'+k.hint+'</td><td>'+k.kind+'</td><td>'+k.uses+'/'+k.max_uses+'</td><td>'+(k.revoked?'Отозван':'Активен')+'</td><td><button onclick=revokeKey('+k.id+')>Отозвать</button></td></tr>'}).join('');events.innerHTML=x.events.map(function(e){return '<tr><td>'+new Date(e.at*1000).toLocaleString()+'</td><td>'+e.kind+'</td><td>'+e.computer_id+'</td><td>'+e.detail+'</td></tr>'}).join('')}catch(e){say(e.message)}}
-function render(){var q=document.getElementById('q').value.toLowerCase();rows.innerHTML=pcs.filter(function(c){return (c.id+c.name).toLowerCase().includes(q)}).map(function(c){return '<tr><td><input class=pick type=checkbox value=\"'+c.id+'\"></td><td>'+c.id+'</td><td>'+c.name+'</td><td>'+new Date(c.last_seen*1000).toLocaleString()+'</td><td>'+c.registration+'</td><td>'+c.relay+'</td></tr>'}).join('')}
+function render(){var q=document.getElementById('q').value.toLowerCase();rows.innerHTML=pcs.filter(function(c){return (c.id+c.name).toLowerCase().includes(q)}).map(function(c){return '<tr><td><input class=pick type=checkbox value=\"'+c.id+'\"></td><td>'+c.id+'</td><td>'+c.name+'</td><td>'+new Date(c.last_seen*1000).toLocaleString()+'</td><td>'+c.registration+'</td><td>'+c.relay+'</td><td><button onclick="revokeComputer(\''+encodeURIComponent(c.id)+'\')">Отозвать</button></td></tr>'}).join('')}
 function all(v){document.querySelectorAll('.pick').forEach(function(x){x.checked=!!v})}
 async function savePolicy(){try{await api('/admin/policy',{require_registration_key:reg.checked,require_relay_key:relay.checked});say('Политика сохранена. Enforcement hbbs/hbbr пока не реализован.');load()}catch(e){say(e.message)}}
 async function createKeys(){try{var x=await api('/admin/keys',{kind:kind.value,count:+count.value,comment:comment.value});created.textContent=x.keys.join('\\n');load()}catch(e){say(e.message)}}
 async function revokeKey(id){if(confirm('Отозвать ключ?')){await api('/admin/revoke-key',{id:id});load()}}
+async function revokeComputer(id){if(confirm('Отозвать компьютер и снять его разрешения?')){await api('/admin/revoke-computer',{id:decodeURIComponent(id)});load()}}
 async function bulk(){var ids=Array.from(document.querySelectorAll('.pick:checked')).map(function(x){return x.value});if(!ids.length)return say('Выберите компьютеры');if(confirm('Выдать Full-разрешение для '+ids.length+' ПК?')){var x=await api('/admin/bulk-grant',{ids:ids});say('Выдано: '+x.issued+'; пропущено: '+x.skipped);load()}}
 load();
 </script>"""
@@ -71,6 +72,11 @@ class H(BaseHTTPRequestHandler):
       log(c,"keys_created",detail=str(n));c.commit();self.out(200,{"keys":codes});return
      if p=="/admin/revoke-key":
       c.execute("UPDATE keys SET revoked=1 WHERE id=?",(int(d["id"]),));log(c,"key_revoked",detail=str(d["id"]));c.commit();self.out(200,{"ok":True});return
+     if p=="/admin/revoke-computer":
+      cid=str(d["id"]).strip()[:128]
+      c.execute("UPDATE computers SET revoked=1 WHERE id=?",(cid,))
+      c.execute("UPDATE grants SET registration=0,relay=0,updated=? WHERE computer_id=?",(int(time.time()),cid))
+      log(c,"computer_revoked",cid);c.commit();self.out(200,{"ok":True});return
      if p=="/admin/bulk-grant":
       ids=list(dict.fromkeys(str(x)[:128] for x in d.get("ids",[]) if x));ok=skip=0
       for cid in ids[:5000]:
@@ -85,13 +91,19 @@ class H(BaseHTTPRequestHandler):
       old=c.execute("SELECT revoked FROM computers WHERE id=?",(cid,)).fetchone()
       if old and old["revoked"]:self.out(403,{"error":"revoked"});return
       code=d.get("key");k=None
-      if code:k=c.execute("SELECT * FROM keys WHERE hash=? AND revoked=0 AND uses<max_uses AND kind IN ('registration','full')",(hashlib.sha256(code.strip().upper().encode()).hexdigest(),)).fetchone()
+      reg_required=val(c,"require_registration_key")=="1"
+      key_kinds="('registration','full')" if reg_required else "('registration','relay','full')"
+      if code:
+       k=c.execute("SELECT * FROM keys WHERE hash=? AND revoked=0 AND uses<max_uses AND kind IN "+key_kinds,(hashlib.sha256(code.strip().upper().encode()).hexdigest(),)).fetchone()
       g=c.execute("SELECT registration,relay FROM grants WHERE computer_id=?",(cid,)).fetchone()
-      if val(c,"require_registration_key")=="1" and not k and not (g and g["registration"]):log(c,"registration_denied",cid);c.commit();self.out(403,{"error":"key required"});return
+      if reg_required and not k and not (g and g["registration"]):log(c,"registration_denied",cid);c.commit();self.out(403,{"error":"key required"});return
       now=int(time.time());c.execute("INSERT INTO computers(id,name,first_seen,last_seen) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,last_seen=excluded.last_seen",(cid,name,now,now))
       if k:
-       c.execute("UPDATE keys SET uses=uses+1 WHERE id=?",(k["id"],));c.execute("INSERT INTO grants(computer_id,registration,relay,source,updated) VALUES(?,1,?,'key',?) ON CONFLICT(computer_id) DO UPDATE SET registration=1,relay=MAX(relay,excluded.relay),source='key',updated=excluded.updated",(cid,1 if k["kind"]=="full" else 0,now))
-      elif val(c,"require_registration_key")!="1":c.execute("INSERT OR IGNORE INTO grants(computer_id,registration,relay,source,updated) VALUES(?,1,1,'open',?)",(cid,now))
+       relay_grant=1 if k["kind"] in ("full","relay") else 0
+       c.execute("UPDATE keys SET uses=uses+1 WHERE id=?",(k["id"],))
+       c.execute("INSERT INTO grants(computer_id,registration,relay,source,updated) VALUES(?,1,?,'key',?) ON CONFLICT(computer_id) DO UPDATE SET registration=1,relay=MAX(relay,excluded.relay),source='key',updated=excluded.updated",(cid,relay_grant,now))
+      elif not reg_required:
+       c.execute("INSERT INTO grants(computer_id,registration,relay,source,updated) VALUES(?,1,0,'open',?) ON CONFLICT(computer_id) DO UPDATE SET registration=1,source='open',updated=excluded.updated",(cid,now))
       log(c,"registered",cid);c.commit();self.out(200,{"ok":True,"id":cid});return
      if p=="/v1/authorize":
       cid=str(d.get("id",""))[:128];action=d.get("action","registration")

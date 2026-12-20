@@ -1,15 +1,32 @@
 # DEX Server Ubuntu 24.04
 
-Комплект: hbbs (ID/rendezvous), hbbr (relay), Access Manager (SQLite, SSH-only admin UI, client policy API).
+Пакет собирается GitHub Actions из исходников RustDesk Server и содержит hbbs, hbbr, Access Manager, SQLite и SSH-only веб-панель. Сборка сервера привязана к зафиксированному upstream commit; см. метаданные выпуска.
 
+## Установка
 Требуются Ubuntu 24.04, Docker Engine и Compose plugin: https://docs.docker.com/engine/install/ubuntu/
+Распаковать единый серверный архив, перейти в каталог dex-server и выполнить:
+sudo bash install.sh
+Скрипт спросит публичный IP или DNS VPS. Данные и ключи сервера сохраняются в ./data.
 
-Установка из каталога dex-server: sudo bash install.sh
+## Админка через SSH
+Панель слушает 127.0.0.1:8080:
+ssh -N -L 8080:127.0.0.1:8080 USER@VPS_IP
+Открыть http://127.0.0.1:8080. Не публиковать 8080.
 
-Админка слушает только 127.0.0.1:8080. На ПК администратора: ssh -N -L 8080:127.0.0.1:8080 USER@VPS_IP, затем открыть http://127.0.0.1:8080. Не открывать 8080 в firewall.
+## Порты
+Для штатного RustDesk OSS: TCP 21115, 21116, 21117, 21118, 21119; UDP 21116.
+Access Manager API пока привязан к 127.0.0.1:21120. Не открывать его наружу.
 
-Открыть TCP 21115,21116,21117 и UDP 21116. API Access Manager пока слушает только 127.0.0.1:21120 и не доступен извне. Не открывать 21120 до добавления клиентской аутентификации и сетевого enforcement.
+## Управление
+sudo docker compose ps
+sudo docker compose logs -f --tail=100
+sudo docker compose restart
+sudo docker compose stop
+sudo docker compose start
+sudo docker compose down
+sudo bash status.sh
+sudo bash update.sh
+sudo bash backup.sh
 
-Управление: sudo docker compose ps; sudo docker compose logs -f; sudo docker compose restart; sudo docker compose stop; sudo docker compose start; sudo docker compose down; sudo bash status.sh; sudo bash update.sh; sudo bash backup.sh.
-
-ВАЖНО: Access Manager — отдельный API и интерфейс. Штатные hbbs/hbbr пока не интегрированы с ним автоматически. Политики в панели сохраняются и проверяются API, но пока не ограничивают штатный протокол. Не считать защиту готовой до завершения enforcement в hbbs/hbbr и интеграции клиента.
+## Текущее ограничение
+Эта сборка включает upstream hbbs/hbbr и отдельный Access Manager. Интеграция проверок DEX-политик в протокол hbbs/hbbr и интеграция клиентского API ещё не завершены. Поэтому переключатели ключевой защиты не обеспечивают блокировку штатного протокола и должны оставаться выключенными. Не использовать пакет как завершённую систему принудительной авторизации.

@@ -87,7 +87,7 @@ jobs:
       - name: Build server binaries
         working-directory: server-src
         env:
-          SQLX_OFFLINE: 'true'
+          DATABASE_URL: sqlite://./db_v2.sqlite3
         run: cargo build --locked --release --all-features --bins
       - name: Verify binaries
         run: |

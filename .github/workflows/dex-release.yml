@@ -1,0 +1,145 @@
+name: DEX unified test and build
+on:
+  push:
+    branches: [dex-remote-1.0]
+    paths:
+      - 'src/**'
+      - 'flutter/**'
+      - 'libs/**'
+      - 'res/**'
+      - 'dex-server/**'
+      - '.github/workflows/dex-release.yml'
+      - '.github/workflows/dex-windows.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  access-manager-tests:
+    name: Access Manager compile and API tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile
+        run: python -m py_compile dex-server/access_manager.py
+      - name: Run API smoke tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dex-data"
+          DEX_DB="$RUNNER_TEMP/dex-data/test.sqlite3" python dex-server/access_manager.py > "$RUNNER_TEMP/dex.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:8080/ >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/ | grep -q 'DEX Server'
+          curl -fsS http://127.0.0.1:21120/v1/policy | grep -q '"require_registration_key": false'
+          curl -fsS -X POST http://127.0.0.1:21120/v1/register -H 'Content-Type: application/json' -d '{"id":"CI-OPEN-01","name":"Open client"}' | grep -q '"ok": true'
+          curl -fsS http://127.0.0.1:8080/admin/data | grep -q 'CI-OPEN-01'
+          curl -fsS -X POST http://127.0.0.1:8080/admin/policy -H 'Content-Type: application/json' -d '{"require_registration_key":true,"require_relay_key":false}' | grep -q '"ok": true'
+          status=$(curl -sS -X POST http://127.0.0.1:21120/v1/register -H 'Content-Type: application/json' -d '{"id":"CI-DENIED-01","name":"Denied"}' -o "$RUNNER_TEMP/denied.json" -w '%{http_code}')
+          test "$status" = "403"
+          curl -fsS -X POST http://127.0.0.1:8080/admin/keys -H 'Content-Type: application/json' -d '{"kind":"full","count":1,"comment":"CI test"}' > "$RUNNER_TEMP/key.json"
+          python -c "import json; d=json.load(open('$RUNNER_TEMP/key.json')); assert len(d['keys'])==1; open('$RUNNER_TEMP/key.txt','w').write(d['keys'][0])"
+          key=$(cat "$RUNNER_TEMP/key.txt")
+          curl -fsS -X POST http://127.0.0.1:21120/v1/register -H 'Content-Type: application/json' -d "{\"id\":\"CI-KEYED-01\",\"name\":\"Keyed\",\"key\":\"$key\"}" | grep -q '"ok": true'
+          curl -fsS -X POST http://127.0.0.1:21120/v1/authorize -H 'Content-Type: application/json' -d '{"id":"CI-KEYED-01","action":"registration"}' | grep -q '"allowed": true'
+          cat "$RUNNER_TEMP/dex.log"
+  build-server:
+    name: Build hbbs and hbbr on GitHub
+    needs: [access-manager-tests]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout pinned RustDesk server source
+        uses: actions/checkout@v4
+        with:
+          repository: rustdesk/rustdesk-server
+          ref: 691a45e851f68fd7144d5936990a7f7eab9278b4
+          path: server-src
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config cmake protobuf-compiler libclang-dev libsodium-dev libsqlite3-dev libssl-dev
+      - name: Build server binaries
+        working-directory: server-src
+        env:
+          SQLX_OFFLINE: 'true'
+        run: cargo build --locked --release --all-features --bins
+      - name: Verify binaries
+        run: |
+          test -x server-src/target/release/hbbs
+          test -x server-src/target/release/hbbr
+          server-src/target/release/hbbs --version || true
+          server-src/target/release/hbbr --version || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dex-server-linux-amd64-binaries
+          path: |
+            server-src/target/release/hbbs
+            server-src/target/release/hbbr
+          if-no-files-found: error
+          retention-days: 14
+  package-server:
+    name: Package Ubuntu 24.04 server bundle
+    needs: [access-manager-tests, build-server]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/download-artifact@v4
+        with:
+          name: dex-server-linux-amd64-binaries
+          path: dex-server/server-bin
+      - name: Prepare executable binaries
+        run: chmod 0755 dex-server/server-bin/hbbs dex-server/server-bin/hbbr
+      - name: Validate compose and Docker images
+        env:
+          DEX_SERVER_HOST: ci.example.invalid
+        run: |
+          docker compose -f dex-server/compose.yml config
+          docker build -f dex-server/Dockerfile.server -t dex-server:ci dex-server
+          docker build -f dex-server/Dockerfile.access -t dex-access-manager:ci dex-server
+      - name: Package and checksum server
+        run: |
+          mkdir -p dist
+          tar -czf dist/DEX-Server-Ubuntu24.04-amd64.tar.gz dex-server
+          sha256sum dist/DEX-Server-Ubuntu24.04-amd64.tar.gz > dist/SHA256SUMS.txt
+          tar -tzf dist/DEX-Server-Ubuntu24.04-amd64.tar.gz >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DEX-Server-Ubuntu24.04-amd64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+  build-client:
+    name: Build Windows portable client
+    needs: [access-manager-tests]
+    uses: ./.github/workflows/dex-windows.yml
+  release-gate:
+    name: Unified release gate
+    if: always()
+    needs: [access-manager-tests, build-server, package-server, build-client]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every stage to pass
+        env:
+          TESTS: ${{ needs.access-manager-tests.result }}
+          SERVER: ${{ needs.build-server.result }}
+          PACKAGE: ${{ needs.package-server.result }}
+          CLIENT: ${{ needs.build-client.result }}
+        run: |
+          echo "tests=$TESTS server=$SERVER package=$PACKAGE client=$CLIENT"
+          test "$TESTS" = success
+          test "$SERVER" = success
+          test "$PACKAGE" = success
+          test "$CLIENT" = success

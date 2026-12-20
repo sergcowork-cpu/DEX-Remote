@@ -1854,7 +1854,9 @@ impl Client {
                 uuid: uuid.clone(),
                 relay_server: relay_server.clone(),
                 secure,
-                switch_code: switch_code.to_owned(),
+                // DEX1 carries the authenticated initiator ID to hbbs. The original
+                // switch code is retained after the second delimiter and restored by hbbs.
+                switch_code: format!("DEX1:{}:{}", Config::get_id(), switch_code),
                 ..Default::default()
             });
             socket.send(&msg_out).await?;
@@ -1898,7 +1900,9 @@ impl Client {
         .with_context(|| "Failed to connect to relay server")?;
         let mut msg_out = RendezvousMessage::new();
         msg_out.set_request_relay(RequestRelay {
-            licence_key: key.to_owned(),
+            // Keep the upstream hbbr licence key intact while attaching the
+            // initiator identity for the DEX Relay policy check.
+            licence_key: format!("{}|DEX1:{}", key, Config::get_id()),
             id: peer.to_owned(),
             uuid,
             conn_type: conn_type.into(),

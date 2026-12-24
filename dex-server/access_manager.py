@@ -12,6 +12,7 @@ def init():
  CREATE TABLE IF NOT EXISTS computers(id TEXT PRIMARY KEY,name TEXT,first_seen INTEGER,last_seen INTEGER,revoked INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS keys(id INTEGER PRIMARY KEY,hash TEXT UNIQUE,hint TEXT,kind TEXT,created INTEGER,uses INTEGER DEFAULT 0,max_uses INTEGER DEFAULT 1,revoked INTEGER DEFAULT 0,comment TEXT);
  CREATE TABLE IF NOT EXISTS grants(computer_id TEXT PRIMARY KEY,registration INTEGER DEFAULT 0,relay INTEGER DEFAULT 0,source TEXT,updated INTEGER);
+ CREATE TABLE IF NOT EXISTS key_grants(key_id INTEGER NOT NULL,computer_id TEXT NOT NULL,registration INTEGER NOT NULL,relay INTEGER NOT NULL,PRIMARY KEY(key_id,computer_id));
  CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at INTEGER,kind TEXT,computer_id TEXT,detail TEXT);""")
 def val(c,k):return c.execute("SELECT v FROM settings WHERE k=?",(k,)).fetchone()[0]
 def log(c,k,cid="",detail=""):c.execute("INSERT INTO events(at,kind,computer_id,detail) VALUES(?,?,?,?)",(int(time.time()),k,cid,detail))
@@ -59,6 +60,7 @@ class H(BaseHTTPRequestHandler):
   p=urlparse(self.path).path
   try:
    with db() as c:
+    c.execute("BEGIN IMMEDIATE")
     if self.kind=="admin":
      if p=="/admin/policy":
       for k in ("require_registration_key","require_relay_key"):c.execute("UPDATE settings SET v=? WHERE k=?",("1" if d.get(k) else "0",k))
@@ -71,7 +73,8 @@ class H(BaseHTTPRequestHandler):
        code="DEX-"+kind[:3].upper()+"-"+secrets.token_hex(8).upper();c.execute("INSERT INTO keys(hash,hint,kind,created,max_uses,comment) VALUES(?,?,?,?,1,?)",(hashlib.sha256(code.encode()).hexdigest(),code[-4:],kind,int(time.time()),str(d.get("comment",""))[:200]));codes.append(code)
       log(c,"keys_created",detail=str(n));c.commit();self.out(200,{"keys":codes});return
      if p=="/admin/revoke-key":
-      c.execute("UPDATE keys SET revoked=1 WHERE id=?",(int(d["id"]),));log(c,"key_revoked",detail=str(d["id"]));c.commit();self.out(200,{"ok":True});return
+      c.execute("UPDATE keys SET revoked=1 WHERE id=?",(int(d["id"]),));
+      c.execute("""UPDATE grants SET registration=COALESCE((SELECT MAX(kg.registration) FROM key_grants kg JOIN keys k ON k.id=kg.key_id WHERE kg.computer_id=grants.computer_id AND k.revoked=0),0),relay=COALESCE((SELECT MAX(kg.relay) FROM key_grants kg JOIN keys k ON k.id=kg.key_id WHERE kg.computer_id=grants.computer_id AND k.revoked=0),0) WHERE source='key' AND computer_id IN (SELECT computer_id FROM key_grants WHERE key_id=?)""",(int(d["id"]),));log(c,"key_revoked",detail=str(d["id"]));c.commit();self.out(200,{"ok":True});return
      if p=="/admin/revoke-computer":
       cid=str(d["id"]).strip()[:128]
       c.execute("UPDATE computers SET revoked=1 WHERE id=?",(cid,))
@@ -101,7 +104,8 @@ class H(BaseHTTPRequestHandler):
       if k:
        relay_grant=1 if k["kind"] in ("full","relay") else 0
        c.execute("UPDATE keys SET uses=uses+1 WHERE id=?",(k["id"],))
-       c.execute("INSERT INTO grants(computer_id,registration,relay,source,updated) VALUES(?,1,?,'key',?) ON CONFLICT(computer_id) DO UPDATE SET registration=1,relay=MAX(relay,excluded.relay),source='key',updated=excluded.updated",(cid,relay_grant,now))
+       c.execute("INSERT INTO key_grants VALUES(?,?,?,?)",(k["id"],cid,int(k["kind"] in ("registration","full")),relay_grant))
+       c.execute("INSERT INTO grants(computer_id,registration,relay,source,updated) VALUES(?,?,?,'key',?) ON CONFLICT(computer_id) DO UPDATE SET registration=MAX(CASE WHEN source='open' THEN 0 ELSE registration END,excluded.registration),relay=MAX(relay,excluded.relay),source=CASE WHEN source='bulk-admin' THEN source ELSE 'key' END,updated=excluded.updated",(cid,int(k["kind"] in ("registration","full")),relay_grant,now))
       elif not reg_required:
        c.execute("INSERT OR IGNORE INTO grants(computer_id,registration,relay,source,updated) VALUES(?,1,0,'open',?)",(cid,now))
       log(c,"registered",cid);c.commit();self.out(200,{"ok":True,"id":cid});return

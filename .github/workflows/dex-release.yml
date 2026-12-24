@@ -92,7 +92,7 @@ jobs:
       - name: Checkout DEX policy patch
         uses: actions/checkout@v4
         with:
-          ref: dex-remote-1.0
+          ref: ${{ github.sha }}
           path: dex-source
       - name: Install native build dependencies
         run: |
@@ -135,6 +135,16 @@ jobs:
           path: dex-server/server-bin
       - name: Prepare executable binaries
         run: chmod 0755 dex-server/server-bin/hbbs dex-server/server-bin/hbbr
+      - name: Test native systemd installation
+        run: |
+          bash -n dex-server/install-native.sh
+          sudo bash dex-server/install-native.sh 127.0.0.1
+          sudo systemctl is-active dex-remote-access dex-remote-hbbs dex-remote-hbbr
+          curl -fsS http://127.0.0.1:21120/v1/policy
+          curl -fsS http://127.0.0.1:8080/ >/dev/null
+          sudo test -s /opt/dex-remote/data/id_ed25519.pub
+          sudo ss -lntup
+          sudo systemctl stop dex-remote-hbbs dex-remote-hbbr dex-remote-access
       - name: Validate compose and Docker images
         env:
           DEX_SERVER_HOST: ci.example.invalid
@@ -152,13 +162,13 @@ jobs:
             echo "RUSTDESK_SERVER_COMMIT=691a45e851f68fd7144d5936990a7f7eab9278b4"
             echo "TARGET=linux/amd64"
             echo "BUILT_BY=GitHub Actions"
-            echo "DEX_ACCESS_POLICY=hbbs and hbbr patched to enforce initiator Relay grants through loopback Access Manager"
+            echo "DEX_ACCESS_POLICY=experimental; keep key policies disabled"
           } > dex-server/BUILD-METADATA.txt
       - name: Package and checksum server
         run: |
           mkdir -p dist
           tar -czf dist/DEX-Server-Ubuntu24.04-amd64.tar.gz dex-server
-          sha256sum dist/DEX-Server-Ubuntu24.04-amd64.tar.gz > dist/SHA256SUMS.txt
+          (cd dist && sha256sum DEX-Server-Ubuntu24.04-amd64.tar.gz > SHA256SUMS.txt)
           tar -tzf dist/DEX-Server-Ubuntu24.04-amd64.tar.gz >/dev/null
       - uses: actions/upload-artifact@v4
         with:

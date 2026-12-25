@@ -53,11 +53,10 @@ impl Session {
         secured: bool,
         key: Option<&[u8]>,
     ) -> ResultType<Self> {
+        // Direct-IP sessions have no authenticated rendezvous-server identity. Do not
+        // send or persist trusted-device bearer tokens to an unconfirmed endpoint.
         if crate::common::is_direct_ip_access(login.get_id()) {
-            return Ok(Self {
-                credentials: Some(Credentials::direct_ip(login.get_id())),
-                ..Default::default()
-            });
+            return Ok(Self::default());
         }
         let Some(key) = key.filter(|_| secured) else {
             return Ok(Self::default());
@@ -146,7 +145,10 @@ impl Session {
                 platform: info.platform.clone(),
             };
             if !token.is_empty() {
-                if !self.requested && !(self.legacy && response.trusted_device_v2_supported) {
+                if !self.requested
+                    && !response.dex_auto_accept
+                    && !(self.legacy && response.trusted_device_v2_supported)
+                {
                     bail!("Host returned an unsolicited trusted-device credential");
                 }
                 tokio::task::spawn_blocking(move || credentials.save(&token, info)).await??;
@@ -180,17 +182,6 @@ pub(super) struct Credentials {
 }
 
 impl Credentials {
-    fn direct_ip(peer_id: &str) -> Self {
-        Self {
-            peer_id: peer_id.to_owned(),
-            issuer: Issuer {
-                namespace: format!("direct-ip:{peer_id}"),
-                public_key: None,
-            },
-            legacy: Vec::new(),
-        }
-    }
-
     pub fn new(peer_id: String, namespace: String, public_key: &[u8]) -> ResultType<Self> {
         Ok(Self {
             peer_id,

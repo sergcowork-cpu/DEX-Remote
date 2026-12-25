@@ -369,6 +369,7 @@ pub enum Data {
         block_input: bool,
         privacy_mode: bool,
         from_switch: bool,
+        dex_auto_accept_available: bool,
     },
     ChatMessage {
         text: String,
@@ -381,7 +382,7 @@ pub enum Data {
     ClickTime(i64),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     MouseMoveTime(i64),
-    Authorize,
+    Authorize { trust_this_device: bool },
     Close,
     #[cfg(windows)]
     SAS,

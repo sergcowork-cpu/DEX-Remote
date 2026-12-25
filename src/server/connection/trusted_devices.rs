@@ -60,6 +60,17 @@ impl Connection<'_> {
                 return false;
             }
         }
+        let dex_auto_accept_error = self
+            .dex_auto_accept
+            .as_ref()
+            .and_then(|attempt| attempt.check().err());
+        if let Some(error) = dex_auto_accept_error {
+            self.dex_auto_accept = None;
+            self.send_login_error_before_close(error).await;
+            self.on_close("DEX Remote always-allow authentication failed", false)
+                .await;
+            return false;
+        }
         true
     }
 
@@ -97,5 +108,57 @@ impl Connection<'_> {
                 false
             }
         }
+    }
+
+    pub(super) fn begin_dex_auto_accept(&mut self) -> hbb_common::ResultType<bool> {
+        // Tokens are bearer credentials. Only accept or issue them over the authenticated
+        // rendezvous transport, never for a direct-IP endpoint with no verified server key.
+        if !self.lr.trusted_device_v2_supported
+            || !self.stream.is_secured()
+            || crate::common::is_direct_ip_access(&self.lr.username)
+        {
+            self.lr.trusted_device_v2_token.clear();
+            self.dex_auto_accept = None;
+            return Ok(false);
+        }
+        let attempt = crate::trusted_devices::dex_auto_accept::begin(
+            &self.lr.trusted_device_v2_token,
+            true,
+        )?;
+        let trusted = attempt.is_trusted();
+        self.dex_auto_accept = Some(attempt);
+        Ok(trusted)
+    }
+
+    pub(super) fn enroll_dex_auto_accept(&mut self, response: &mut LoginResponse) -> bool {
+        let Some(attempt) = self.dex_auto_accept.take() else {
+            return true;
+        };
+        if !response.has_peer_info()
+            || self.conn_audit_primary_auth != ConnAuditPrimaryAuth::TemporaryPassword
+        {
+            return true;
+        }
+        let info = DeviceInfo {
+            time: hbb_common::get_time(),
+            expires_at: Some(0),
+            id: self.lr.my_id.clone(),
+            name: self.lr.my_name.clone(),
+            platform: self.lr.my_platform.clone(),
+        };
+        match attempt.finish(info) {
+            Ok(token) if !token.is_empty() => {
+                response.trusted_device_v2_supported = true;
+                response.dex_auto_accept = true;
+                response.trusted_device_v2_token = token.into();
+            }
+            Ok(_) => {}
+            Err(error) => {
+                // A failed enrollment must not turn a manually approved session into a denial.
+                // No token is issued, so the next connection will require manual approval again.
+                log::warn!("Could not save DEX Remote always-allow permission: {error:#}");
+            }
+        }
+        true
     }
 }

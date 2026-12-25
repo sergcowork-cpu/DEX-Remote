@@ -2279,13 +2279,17 @@ pub fn cm_send_chat(conn_id: i32, msg: String) {
     crate::ui_cm_interface::send_chat(conn_id, msg);
 }
 
-pub fn cm_login_res(conn_id: i32, res: bool) {
+pub fn cm_login_res(conn_id: i32, res: bool, trust_this_device: bool) {
     #[cfg(not(any(target_os = "ios")))]
     if res {
-        crate::ui_cm_interface::authorize(conn_id);
+        crate::ui_cm_interface::authorize(conn_id, trust_this_device);
     } else {
         crate::ui_cm_interface::close(conn_id);
     }
+}
+
+pub fn main_clear_dex_trusted_devices() -> hbb_common::ResultType<()> {
+    crate::trusted_devices::dex_auto_accept::clear()
 }
 
 pub fn cm_close_connection(conn_id: i32) {

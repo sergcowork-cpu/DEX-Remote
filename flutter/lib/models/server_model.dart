@@ -723,9 +723,17 @@ class ServerModel with ChangeNotifier {
     });
   }
 
-  void sendLoginResponse(Client client, bool res) async {
+  void sendLoginResponse(
+    Client client,
+    bool res, {
+    bool trustThisDevice = false,
+  }) async {
     if (res) {
-      bind.cmLoginRes(connId: client.id, res: res);
+      bind.cmLoginRes(
+        connId: client.id,
+        res: res,
+        trustThisDevice: trustThisDevice,
+      );
       if (!client.isFileTransfer && !client.isTerminal) {
         parent.target?.invokeMethod("start_capture");
       }
@@ -733,7 +741,7 @@ class ServerModel with ChangeNotifier {
       client.authorized = true;
       notifyListeners();
     } else {
-      bind.cmLoginRes(connId: client.id, res: res);
+      bind.cmLoginRes(connId: client.id, res: res, trustThisDevice: false);
       parent.target?.invokeMethod("cancel_notification", client.id);
       final index = _clients.indexOf(client);
       tabController.remove(index);
@@ -867,6 +875,7 @@ class Client {
   bool fromSwitch = false;
   bool inVoiceCall = false;
   bool incomingVoiceCall = false;
+  bool dexAutoAcceptAvailable = false;
 
   RxInt unreadChatMessageCount = 0.obs;
 
@@ -896,6 +905,7 @@ class Client {
     fromSwitch = json['from_switch'];
     inVoiceCall = json['in_voice_call'];
     incomingVoiceCall = json['incoming_voice_call'];
+    dexAutoAcceptAvailable = json['dex_auto_accept_available'] ?? false;
   }
 
   Map<String, dynamic> toJson() {
@@ -921,6 +931,7 @@ class Client {
     data['from_switch'] = fromSwitch;
     data['in_voice_call'] = inVoiceCall;
     data['incoming_voice_call'] = incomingVoiceCall;
+    data['dex_auto_accept_available'] = dexAutoAcceptAvailable;
     return data;
   }
 

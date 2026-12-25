@@ -154,6 +154,8 @@ message LoginResponse {
   bool enable_trusted_devices = 3;
   bool trusted_device_v2_supported = 4;
   bytes trusted_device_v2_token = 5;
+  // Indicates that the host issued this credential after explicit DEX Remote approval.
+  bool dex_auto_accept = 6;
 }
 
 message TouchScaleUpdate {

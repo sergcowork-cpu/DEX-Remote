@@ -725,6 +725,45 @@ class _GeneralState extends State<_General> {
         ).marginOnly(left: _kCheckBoxLeftMargin * 3),
       ));
     }
+    if (isWindows && bind.mainGetAppNameSync() == 'DEXRemote') {
+      children.add(
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: const Icon(Icons.devices_other_outlined),
+            label: Text(translate('Revoke all always-allowed devices')),
+            onPressed: () async {
+              final confirmed = await showDialog<bool>(
+                context: context,
+                builder: (dialogContext) => AlertDialog(
+                  title: Text(translate('Revoke trusted devices')),
+                  content: Text(translate(
+                      'All devices previously marked as always allowed will need manual approval again.')),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(false),
+                      child: Text(translate('Cancel')),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(true),
+                      child: Text(translate('Revoke')),
+                    ),
+                  ],
+                ),
+              );
+              if (confirmed == true) {
+                try {
+                  await bind.mainClearDexTrustedDevices();
+                  showToast(translate('Trusted devices revoked'));
+                } catch (error) {
+                  showToast(error.toString());
+                }
+              }
+            },
+          ),
+        ),
+      );
+    }
     return _Card(title: 'Other', children: children);
   }
 

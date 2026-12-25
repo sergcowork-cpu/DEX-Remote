@@ -865,10 +865,18 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
 
 const double buttonBottomMargin = 8;
 
-class _CmControlPanel extends StatelessWidget {
+class _CmControlPanel extends StatefulWidget {
   final Client client;
 
   const _CmControlPanel({Key? key, required this.client}) : super(key: key);
+
+  @override
+  State<_CmControlPanel> createState() => _CmControlPanelState();
+}
+
+class _CmControlPanelState extends State<_CmControlPanel> {
+  Client get client => widget.client;
+  bool _alwaysAllowThisDevice = false;
 
   @override
   Widget build(BuildContext context) {
@@ -1082,6 +1090,29 @@ class _CmControlPanel extends StatelessWidget {
     return Column(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
+        if (dex && client.dexAutoAcceptAvailable && client.type_() == ClientType.remote)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6.0),
+            child: Row(
+              children: [
+                Checkbox(
+                  value: _alwaysAllowThisDevice,
+                  visualDensity: VisualDensity.compact,
+                  onChanged: (value) {
+                    setState(() {
+                      _alwaysAllowThisDevice = value ?? false;
+                    });
+                  },
+                ),
+                Expanded(
+                  child: Text(
+                    translate('Always allow this device'),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+          ),
         Offstage(
           offstage: !showElevation || !showAccept,
           child: buildButton(context, color: Colors.green[700], onClick: () {
@@ -1201,7 +1232,11 @@ class _CmControlPanel extends StatelessWidget {
 
   void handleAccept(BuildContext context) {
     final model = Provider.of<ServerModel>(context, listen: false);
-    model.sendLoginResponse(client, true);
+    model.sendLoginResponse(
+      client,
+      true,
+      trustThisDevice: _alwaysAllowThisDevice,
+    );
   }
 
   void handleElevate(BuildContext context) {

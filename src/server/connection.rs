@@ -402,6 +402,7 @@ pub struct Connection<'a> {
     require_2fa: Option<totp_rs::TOTP>,
     awaiting_2fa: bool,
     trusted_device: Option<crate::trusted_devices::host::Attempt>,
+    dex_auto_accept: Option<crate::trusted_devices::dex_auto_accept::Attempt>,
     keyboard: bool,
     clipboard: bool,
     audio: bool,
@@ -629,6 +630,7 @@ impl Connection<'_> {
             require_2fa: crate::auth_2fa::get_2fa(None),
             awaiting_2fa: false,
             trusted_device: None,
+            dex_auto_accept: None,
             // Defer display enumeration until login succeeds. Monitor login replaces this
             // with the primary index returned with the refreshed display snapshot.
             display_idx: 0,
@@ -812,8 +814,12 @@ impl Connection<'_> {
                 }
                 Some(data) = rx_from_cm.recv() => {
                     match data {
-                        ipc::Data::Authorize => {
-                            if !crate::is_dex_remote() {
+                        ipc::Data::Authorize { trust_this_device } => {
+                            if crate::is_dex_remote() {
+                                if let Some(attempt) = conn.dex_auto_accept.as_mut() {
+                                    attempt.set_enroll(trust_this_device);
+                                }
+                            } else {
                                 conn.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::Click);
                                 conn.require_2fa.take();
                             }
@@ -2140,7 +2146,9 @@ impl Connection<'_> {
             .into();
             let mut msg_out = Message::new();
             res.set_peer_info(pi);
-            if !self.enroll_trusted_device(&mut res).await {
+            if !self.enroll_trusted_device(&mut res).await
+                || !self.enroll_dex_auto_accept(&mut res)
+            {
                 return false;
             }
             msg_out.set_login_response(res);
@@ -2317,7 +2325,9 @@ impl Connection<'_> {
             }
             self.on_remote_authorized();
         }
-        if !self.enroll_trusted_device(&mut res).await {
+        if !self.enroll_trusted_device(&mut res).await
+                || !self.enroll_dex_auto_accept(&mut res)
+            {
             return false;
         }
         let mut msg_out = Message::new();
@@ -2523,6 +2533,13 @@ impl Connection<'_> {
             block_input: self.block_input,
             privacy_mode: self.privacy_mode,
             from_switch: self.from_switch,
+            dex_auto_accept_available: crate::is_dex_remote()
+                && self
+                    .dex_auto_accept
+                    .as_ref()
+                    .is_some_and(|attempt| attempt.can_enroll())
+                && self.stream.is_secured()
+                && !crate::common::is_direct_ip_access(&self.lr.username),
         });
     }
 
@@ -2551,7 +2568,8 @@ impl Connection<'_> {
         let mut res = LoginResponse::new();
         res.set_error(err.to_string());
         res.trusted_device_v2_supported =
-            self.lr.trusted_device_v2_supported && self.trusted_device.is_some();
+            self.lr.trusted_device_v2_supported
+                && (self.trusted_device.is_some() || self.dex_auto_accept.is_some());
         msg_out.set_login_response(res);
         self.send(msg_out).await;
     }
@@ -2561,7 +2579,8 @@ impl Connection<'_> {
         let mut res = LoginResponse::new();
         res.set_error(err.to_string());
         res.trusted_device_v2_supported =
-            self.lr.trusted_device_v2_supported && self.trusted_device.is_some();
+            self.lr.trusted_device_v2_supported
+                && (self.trusted_device.is_some() || self.dex_auto_accept.is_some());
         msg_out.set_login_response(res);
         self.send_before_close(msg_out).await;
     }
@@ -3275,14 +3294,36 @@ impl Connection<'_> {
                     }
                 } else {
                     self.update_failure_with_scope(failure, true, 0, FailureScope::Default);
-                    if !self.begin_trusted_device().await {
-                        return false;
-                    }
                     if dex_requires_pin {
-                        // A valid PIN is necessary but not sufficient: wait for the operator's
-                        // explicit decision in the Connection Manager before sending PeerInfo.
+                        // The PIN is always checked first. A previously issued token can skip
+                        // only the CM click; it never replaces the current PIN.
+                        let trusted = match self.begin_dex_auto_accept() {
+                            Ok(trusted) => trusted,
+                            Err(error) => {
+                                log::warn!("DEX Remote always-allow storage unavailable; requiring manual approval: {error:#}");
+                                self.dex_auto_accept = Some(
+                                    crate::trusted_devices::dex_auto_accept::Attempt::disabled(),
+                                );
+                                false
+                            }
+                        };
+                        if trusted {
+                            if !self.send_logon_response_and_keep_alive().await {
+                                return false;
+                            }
+                            // If an independent 2FA challenge is pending, the 2FA handler
+                            // will publish the authorized CM state after it succeeds.
+                            if self.authorized {
+                                self.try_start_cm(lr.my_id, lr.my_name, true);
+                            }
+                            return true;
+                        }
+                        // Unknown, revoked, or unavailable token: manual approval remains required.
                         self.try_start_cm(lr.my_id, lr.my_name, false);
                         return true;
+                    }
+                    if !self.begin_trusted_device().await {
+                        return false;
                     }
                     if !self.send_logon_response_and_keep_alive().await {
                         return false;

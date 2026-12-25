@@ -1,6 +1,7 @@
 pub mod authority;
 pub mod client;
 pub mod config;
+pub mod dex_auto_accept;
 pub mod host;
 mod legacy;
 mod management;

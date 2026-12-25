@@ -78,9 +78,9 @@ impl Session {
 
     /// Select a stable credential key supplied by the host before authentication.
     /// Existing credentials under the old rendezvous ID remain a migration fallback.
-    pub fn set_host_uuid(&mut self, host_uuid: &[u8]) {
+    pub fn set_host_identity(&mut self, host_uuid: &[u8], legacy_id: &str) {
         if let Some(credentials) = self.credentials.as_mut() {
-            credentials.set_host_uuid(host_uuid);
+            credentials.set_host_identity(host_uuid, legacy_id);
         }
     }
 

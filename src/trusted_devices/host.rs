@@ -26,7 +26,11 @@ impl LoginProof {
             legacy: super::legacy::verifier(
                 &request.hwid,
                 &DeviceInfo {
-                    id: request.my_id.clone(),
+                    id: if request.my_legacy_id.is_empty() {
+                        request.my_id.clone()
+                    } else {
+                        request.my_legacy_id.clone()
+                    },
                     name: request.my_name.clone(),
                     platform: request.my_platform.clone(),
                     ..Default::default()

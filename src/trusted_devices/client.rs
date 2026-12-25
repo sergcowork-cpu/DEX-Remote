@@ -93,6 +93,7 @@ impl Session {
             (self.credentials.clone(), message.union.as_mut())
         {
             request.trusted_device_v2_supported = true;
+            request.my_legacy_id = Config::get_option("dex_stable_id");
             self.legacy = !request.hwid.is_empty();
             if !request.password.is_empty() {
                 request.trusted_device_v2_token.clear();

@@ -199,7 +199,7 @@ impl Credentials {
                         .map_err(|_| anyhow!("Invalid trusted host public key"))?,
                 ),
             },
-            legacy: None,
+            legacy: Vec::new(),
         })
     }
 
@@ -222,8 +222,7 @@ impl Credentials {
             && self.issuer.public_key.is_some()
             && !self.legacy.iter().any(|(id, _)| id == legacy_id)
         {
-            let mut issuer = self.issuer.clone();
-            self.legacy.push((legacy_id.to_owned(), issuer));
+            self.legacy.push((legacy_id.to_owned(), self.issuer.clone()));
         }
     }
 

@@ -1420,6 +1420,11 @@ pub fn main_get_my_id() -> String {
     get_id()
 }
 
+/// Generate and persist a new DEX Remote rendezvous ID without changing device UUID or keys.
+pub fn main_update_id() {
+    config::Config::update_id();
+}
+
 pub fn main_get_uuid() -> String {
     get_uuid()
 }

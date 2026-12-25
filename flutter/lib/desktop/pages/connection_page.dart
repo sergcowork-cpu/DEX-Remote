@@ -290,8 +290,25 @@ class _ConnectionPageState extends State<ConnectionPage>
   }
 
   @override
-  void onWindowClose() {
+  void onWindowClose() async {
     super.onWindowClose();
+    if (bind.mainGetAppNameSync() == 'DEXRemote' && isWindows) {
+      try {
+        const runKey = r'Software\Microsoft\Windows\CurrentVersion\Run';
+        final result = await Process.run('reg', [
+          'query',
+          r'HKCU\Software\DEXRemote',
+          '/v',
+          'CloseToTray',
+        ], runInShell: false);
+        if (result.exitCode == 0) {
+          await windowManager.hide();
+          return;
+        }
+      } catch (e) {
+        debugPrint('DEX Remote close-to-tray check failed: $e');
+      }
+    }
     bind.mainOnMainWindowClose();
   }
 

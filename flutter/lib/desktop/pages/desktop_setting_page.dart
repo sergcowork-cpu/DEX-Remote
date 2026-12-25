@@ -3467,7 +3467,7 @@ class _DexAutoStartOption extends StatefulWidget {
 }
 
 class _DexAutoStartOptionState extends State<_DexAutoStartOption> {
-  static const _runKey = r'Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+  static const _runKey = r'Software\Microsoft\Windows\CurrentVersion\Run';
   static const _valueName = 'DEXRemote';
   bool _enabled = false;
   bool _loading = true;

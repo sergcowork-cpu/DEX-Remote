@@ -486,6 +486,55 @@ class _ConnectionPageState extends State<ConnectionPage>
                     Row(children: [
                       Expanded(child: SelectableText(hasId ? model.serverId.text : '—', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w600))),
                       IconButton(onPressed: hasId ? () => Clipboard.setData(ClipboardData(text: rawId)) : null, tooltip: 'Копировать номер', icon: const Icon(Icons.copy_outlined, color: MyTheme.accent)),
+                      IconButton(
+                        onPressed: hasId && model.connectStatus <= 0
+                            ? () async {
+                                final confirmed = await showDialog<bool>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    title: const Text('Сменить ID компьютера?'),
+                                    content: const Text(
+                                      'Будет создан новый номер компьютера. '
+                                      'UUID устройства, криптографические ключи и PIN останутся прежними. '
+                                      'Перед сменой отключите все активные подключения. '
+                                      'Для регистрации нового номера потребуется перезапустить DEX Remote.',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(ctx, false),
+                                        child: const Text('Отмена'),
+                                      ),
+                                      ElevatedButton(
+                                        onPressed: () => Navigator.pop(ctx, true),
+                                        child: const Text('Сменить ID'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (confirmed != true || !context.mounted) return;
+                                try {
+                                  await bind.mainUpdateId();
+                                  final newId = await bind.mainGetMyId();
+                                  if (!context.mounted) return;
+                                  setState(() {
+                                    model.serverId.text = newId;
+                                  });
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Новый ID сохранён. Перезапустите DEX Remote для регистрации.'),
+                                    ),
+                                  );
+                                } catch (e) {
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('Не удалось сменить ID: $e')),
+                                  );
+                                }
+                              }
+                            : null,
+                        tooltip: 'Сменить ID',
+                        icon: const Icon(Icons.refresh, color: MyTheme.accent),
+                      ),
                     ]),
                     Row(children: [
                       Icon(Icons.circle, size: 9, color: statusColor),

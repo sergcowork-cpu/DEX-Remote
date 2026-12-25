@@ -1750,6 +1750,7 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                 }
                 Some(message::Union::Hash(hash)) => {
+                    self.trusted_device.set_host_uuid(&hash.host_uuid);
                     if !self
                         .handler
                         .handle_hash(

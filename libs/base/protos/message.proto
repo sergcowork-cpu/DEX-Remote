@@ -333,6 +333,8 @@ message CursorPosition {
 message Hash {
   string salt = 1;
   string challenge = 2;
+  // Stable host identity, independent of the rendezvous ID.
+  bytes host_uuid = 3;
 }
 
 enum ClipboardFormat {

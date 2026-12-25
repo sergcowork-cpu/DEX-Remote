@@ -75,6 +75,14 @@ impl Session {
         })
     }
 
+    /// Select a stable credential key supplied by the host before authentication.
+    /// Existing credentials under the old rendezvous ID remain a migration fallback.
+    pub fn set_host_uuid(&mut self, host_uuid: &[u8]) {
+        if let Some(credentials) = self.credentials.as_mut() {
+            credentials.set_host_uuid(host_uuid);
+        }
+    }
+
     pub async fn login(&mut self, mut message: Message) -> ResultType<Message> {
         self.supported = false;
         self.requested = false;
@@ -156,6 +164,7 @@ struct SavedToken {
 pub(super) struct Credentials {
     peer_id: String,
     issuer: Issuer,
+    legacy: Option<(String, Issuer)>,
 }
 
 impl Credentials {
@@ -166,6 +175,7 @@ impl Credentials {
                 namespace: format!("direct-ip:{peer_id}"),
                 public_key: None,
             },
+            legacy: None,
         }
     }
 
@@ -180,29 +190,52 @@ impl Credentials {
                         .map_err(|_| anyhow!("Invalid trusted host public key"))?,
                 ),
             },
+            legacy: None,
         })
+    }
+
+    pub fn set_host_uuid(&mut self, host_uuid: &[u8]) {
+        if host_uuid.is_empty() {
+            return;
+        }
+        let stable_id = format!("uuid:{}", crate::encode64(host_uuid.to_vec()));
+        if self.peer_id == stable_id {
+            return;
+        }
+        self.legacy = Some((self.peer_id.clone(), self.issuer.clone()));
+        self.peer_id = stable_id.clone();
+        if self.issuer.public_key.is_none() {
+            self.issuer.namespace = format!("direct-ip-uuid:{stable_id}");
+        }
     }
 
     pub fn load(&self) -> ResultType<Option<Vec<u8>>> {
         let value = PeerConfig::get_trusted_device_v2(&self.peer_id)?;
-        match self.decode(&value) {
-            Ok(token) => Ok(token),
+        match self.decode(&value, &self.issuer) {
+            Ok(Some(token)) => return Ok(Some(token)),
+            Ok(None) => {},
             Err(error) => {
                 const LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
                 hbb_common::throttled_log!(LOG_INTERVAL, warn,
                     "Ignoring invalid trusted-device credential; re-enrollment is available: {error}");
-                Ok(None)
             }
         }
+        if let Some((legacy_id, legacy_issuer)) = &self.legacy {
+            let legacy_value = PeerConfig::get_trusted_device_v2(legacy_id)?;
+            if !legacy_value.is_empty() {
+                return self.decode(&legacy_value, legacy_issuer);
+            }
+        }
+        Ok(None)
     }
 
-    fn decode(&self, value: &str) -> ResultType<Option<Vec<u8>>> {
+    fn decode(&self, value: &str, issuer: &Issuer) -> ResultType<Option<Vec<u8>>> {
         if value.is_empty() {
             return Ok(None);
         }
         let saved: SavedToken = serde_json::from_str(value)
             .map_err(|_| anyhow!("Invalid stored trusted-device credential"))?;
-        if saved.issuer != self.issuer {
+        if &saved.issuer != issuer {
             return Ok(None);
         }
         let token = symmetric_crypt(&saved.ciphertext, false)

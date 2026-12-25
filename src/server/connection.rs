@@ -600,6 +600,7 @@ impl Connection<'_> {
         let hash = Hash {
             salt,
             challenge: Config::get_auto_password(6),
+            host_uuid: hbb_common::get_uuid().into(),
             ..Default::default()
         };
         let (tx_from_cm_holder, mut rx_from_cm) = mpsc::unbounded_channel::<ipc::Data>();

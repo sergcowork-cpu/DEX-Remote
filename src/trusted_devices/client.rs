@@ -16,6 +16,7 @@ pub struct Session {
     supported: bool,
     requested: bool,
     legacy: bool,
+    loaded_token: Option<Vec<u8>>,
 }
 
 impl Session {
@@ -87,6 +88,7 @@ impl Session {
         self.supported = false;
         self.requested = false;
         self.legacy = false;
+        self.loaded_token = None;
         if let (Some(credentials), Some(message::Union::LoginRequest(request))) =
             (self.credentials.clone(), message.union.as_mut())
         {
@@ -107,6 +109,9 @@ impl Session {
                         return Ok(message);
                     }
                 };
+                if !token.is_empty() {
+                    self.loaded_token = Some(token.clone());
+                }
                 request.trusted_device_v2_token = token.into();
             }
         }
@@ -132,16 +137,20 @@ impl Session {
             if self.requested && token.is_empty() {
                 bail!("Login succeeded, but the host did not remember this device");
             }
+            let info = PeerInfoSerde {
+                username: info.username.clone(),
+                hostname: info.hostname.clone(),
+                platform: info.platform.clone(),
+            };
             if !token.is_empty() {
                 if !self.requested && !(self.legacy && response.trusted_device_v2_supported) {
                     bail!("Host returned an unsolicited trusted-device credential");
                 }
-                let info = PeerInfoSerde {
-                    username: info.username.clone(),
-                    hostname: info.hostname.clone(),
-                    platform: info.platform.clone(),
-                };
                 tokio::task::spawn_blocking(move || credentials.save(&token, info)).await??;
+            } else if let Some(previous_token) = self.loaded_token.take() {
+                // A credential loaded under the old rendezvous ID is copied to the
+                // stable host UUID only after the host has accepted the login.
+                tokio::task::spawn_blocking(move || credentials.save(&previous_token, info)).await??;
             }
         }
         Ok(self.supported)

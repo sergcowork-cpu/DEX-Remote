@@ -454,7 +454,7 @@ class _ConnectionPageState extends State<ConnectionPage>
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(children: [
-                  Container(width: 32, height: 32, decoration: BoxDecoration(color: MyTheme.accent, borderRadius: BorderRadius.circular(8)), child: const Center(child: Text('DX', style: TextStyle(color: Color(0xFF102C30), fontWeight: FontWeight.bold)))),
+                  Container(width: 32, height: 32, decoration: BoxDecoration(color: MyTheme.accent, borderRadius: BorderRadius.circular(8)), child: const Center(child: Text('DR', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)))),
                   const SizedBox(width: 10),
                   Text('DEX Remote', style: Theme.of(context).textTheme.titleLarge),
                   const Spacer(),

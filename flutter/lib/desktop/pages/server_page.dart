@@ -1086,11 +1086,13 @@ class _CmControlPanelState extends State<_CmControlPanel> {
         bind.mainGetBuildinOption(
                 key: kOptionHideElevateButtonInAcceptWindow) !=
             'Y';
-    final showAccept = model.approveMode != 'password';
+    final showAccept = dex || model.approveMode != 'password';
     return Column(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
-        if (dex && client.dexAutoAcceptAvailable && client.type_() == ClientType.remote)
+        if (dex &&
+            client.dexAutoAcceptAvailable &&
+            client.type_() == ClientType.remote)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6.0),
             child: Row(

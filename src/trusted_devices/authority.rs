@@ -17,6 +17,7 @@ impl std::error::Error for Unavailable {}
 pub enum Request {
     List,
     Clear,
+    ClearDexAutoAccept,
     Remove(Vec<[u8; TOKEN_BYTES]>),
     Renew(Vec<[u8; TOKEN_BYTES]>),
 }
@@ -52,6 +53,7 @@ pub async fn request(request: Request) -> ResultType<Response> {
 pub fn handle(request: Request) -> ResultType<Response> {
     match request {
         Request::Clear => super::clear()?,
+        Request::ClearDexAutoAccept => super::dex_auto_accept::clear()?,
         Request::List => return super::devices().map(Response::Devices),
         Request::Remove(record_ids) => super::remove(&record_ids)?,
         Request::Renew(record_ids) => super::renew(&record_ids)?,

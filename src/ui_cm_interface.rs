@@ -760,7 +760,7 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                                 self.file_transfer_enabled = *_enabled;
                             }
                         }
-                        Data::Authorize => {
+                        Data::Authorize { .. } => {
                             self.running = true;
                             break;
                         }

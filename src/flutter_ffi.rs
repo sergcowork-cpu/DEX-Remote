@@ -2288,8 +2288,17 @@ pub fn cm_login_res(conn_id: i32, res: bool, trust_this_device: bool) {
     }
 }
 
-pub fn main_clear_dex_trusted_devices() -> hbb_common::ResultType<()> {
-    crate::trusted_devices::dex_auto_accept::clear()
+pub fn main_clear_dex_trusted_devices() -> hbb_common::anyhow::Result<()> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    return crate::trusted_devices::dex_auto_accept::clear();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    hbb_common::tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(crate::ipc::trusted_devices(
+            authority::Request::ClearDexAutoAccept,
+        ))
+        .map(|_| ())
 }
 
 pub fn cm_close_connection(conn_id: i32) {

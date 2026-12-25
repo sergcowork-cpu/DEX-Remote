@@ -3259,8 +3259,9 @@ impl Connection<'_> {
                 self.try_start_cm(lr.my_id.clone(), lr.my_name.clone(), self.authorized);
             } else if lr.password.is_empty() {
                 if dex_requires_pin {
-                    // Do not open the CM approval path without a successfully supplied PIN.
-                    self.send_login_error(crate::client::LOGIN_MSG_NO_PASSWORD_ACCESS)
+                    // Prompt the controller for the temporary PIN; do not create a CM
+                    // approval request until a non-empty PIN has been validated.
+                    self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_EMPTY)
                         .await;
                     return true;
                 }
@@ -3300,7 +3301,9 @@ impl Connection<'_> {
                         let trusted = match self.begin_dex_auto_accept() {
                             Ok(trusted) => trusted,
                             Err(error) => {
-                                log::warn!("DEX Remote always-allow storage unavailable; requiring manual approval: {error:#}");
+                                log::warn!(
+                                    "DEX Remote always-allow storage unavailable; requiring manual approval: {error:#}"
+                                );
                                 self.dex_auto_accept = Some(
                                     crate::trusted_devices::dex_auto_accept::Attempt::disabled(),
                                 );

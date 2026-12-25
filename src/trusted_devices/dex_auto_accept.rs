@@ -86,13 +86,15 @@ impl Attempt {
         let mut store = read_store()?;
         if !utils::memcmp(&store.generation, &self.generation) {
             return Err(anyhow!(
-            "Always-allow permission was revoked while the connection was pending"
-        ));
+                "Always-allow permission was revoked while the connection was pending"
+            ));
         }
         let token = random_token()?;
         let verifier = token_verifier(&token)
             .ok_or_else(|| anyhow!("Could not create trusted-device verifier"))?;
-        store.records.retain(|record| !utils::memcmp(&record.verifier, &verifier));
+        store
+            .records
+            .retain(|record| !utils::memcmp(&record.verifier, &verifier));
         store.records.push(Record { verifier, info });
         if store.records.len() > MAX_DEVICES {
             let excess = store.records.len() - MAX_DEVICES;

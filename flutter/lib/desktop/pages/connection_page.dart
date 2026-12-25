@@ -487,7 +487,7 @@ class _ConnectionPageState extends State<ConnectionPage>
                       Expanded(child: SelectableText(hasId ? model.serverId.text : '—', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w600))),
                       IconButton(onPressed: hasId ? () => Clipboard.setData(ClipboardData(text: rawId)) : null, tooltip: 'Копировать номер', icon: const Icon(Icons.copy_outlined, color: MyTheme.accent)),
                       IconButton(
-                        onPressed: hasId && model.connectStatus <= 0
+                        onPressed: hasId
                             ? () async {
                                 final confirmed = await showDialog<bool>(
                                   context: context,
@@ -513,7 +513,14 @@ class _ConnectionPageState extends State<ConnectionPage>
                                 );
                                 if (confirmed != true || !context.mounted) return;
                                 try {
-                                  await bind.mainUpdateId();
+                                  final changed = await bind.mainUpdateId();
+                                  if (!changed) {
+                                    if (!context.mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('Сначала завершите все активные подключения.')),
+                                    );
+                                    return;
+                                  }
                                   final newId = await bind.mainGetMyId();
                                   if (!context.mounted) return;
                                   setState(() {

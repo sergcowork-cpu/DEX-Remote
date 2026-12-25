@@ -813,9 +813,11 @@ impl Connection<'_> {
                 Some(data) = rx_from_cm.recv() => {
                     match data {
                         ipc::Data::Authorize => {
-                            conn.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::Click);
+                            if !crate::is_dex_remote() {
+                                conn.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::Click);
+                                conn.require_2fa.take();
+                            }
                             conn.trusted_device = None;
-                            conn.require_2fa.take();
                             if !conn.send_logon_response_and_keep_alive().await {
                                 break;
                             }
@@ -2764,6 +2766,24 @@ impl Connection<'_> {
         state.failures = 0;
     }
 
+    fn validate_temporary_password(&mut self) -> bool {
+        if !password::temporary_enabled() {
+            return false;
+        }
+        let password = password::temporary_password();
+        if !self.validate_password_plain(&password) {
+            return false;
+        }
+        self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::TemporaryPassword);
+        raii::AuthedConnID::update_or_insert_session(
+            self.session_key(),
+            Some(password),
+            Some(false),
+        );
+        self.check_update_temporary_password(true);
+        true
+    }
+
     fn validate_password(&mut self, allow_permanent_password: bool) -> bool {
         if password::temporary_enabled() {
             let password = password::temporary_password();
@@ -3187,8 +3207,16 @@ impl Connection<'_> {
                 crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
                     && is_logon();
 
-            if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
-                || password::approve_mode() == ApproveMode::Both && !password::has_valid_password()
+            // DEX Remote uses the existing temporary password as a PIN and still requires
+            // an explicit local approval for every new device. The generic RustDesk Click
+            // approval path runs before password validation, so it must not be used here:
+            // doing so would let a CM approval bypass the PIN entirely.
+            let dex_requires_pin = crate::is_dex_remote();
+            if !dex_requires_pin
+                && ((password::approve_mode() == ApproveMode::Click
+                    && !allow_logon_screen_password)
+                    || (password::approve_mode() == ApproveMode::Both
+                        && !password::has_valid_password()))
             {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 if should_use_terminal_os_login_scope(self.terminal, &lr.os_login.username) {
@@ -3205,12 +3233,18 @@ impl Connection<'_> {
                         .await;
                 }
                 return true;
-            } else if self.is_recent_session(false) {
+            } else if !dex_requires_pin && self.is_recent_session(false) {
                 if !self.send_logon_response_and_keep_alive().await {
                     return false;
                 }
                 self.try_start_cm(lr.my_id.clone(), lr.my_name.clone(), self.authorized);
             } else if lr.password.is_empty() {
+                if dex_requires_pin {
+                    // Do not open the CM approval path without a successfully supplied PIN.
+                    self.send_login_error(crate::client::LOGIN_MSG_NO_PASSWORD_ACCESS)
+                        .await;
+                    return true;
+                }
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 if should_use_terminal_os_login_scope(self.terminal, &lr.os_login.username) {
                     if let Some(keep_alive) = self.prepare_terminal_login_for_authorization().await
@@ -3224,16 +3258,31 @@ impl Connection<'_> {
                 if !res {
                     return true;
                 }
-                if !self.validate_password(allow_logon_screen_password) {
+                let password_valid = if dex_requires_pin {
+                    self.validate_temporary_password()
+                } else {
+                    self.validate_password(allow_logon_screen_password)
+                };
+                if !password_valid {
                     self.update_failure_with_scope(failure, false, 0, FailureScope::Default);
                     self.check_update_temporary_password(false);
                     self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_WRONG)
                         .await;
-                    self.try_start_cm(lr.my_id, lr.my_name, false);
+                    // In DEX Remote, a wrong PIN must never create a pending CM request:
+                    // accepting that request would otherwise authorize the connection.
+                    if !dex_requires_pin {
+                        self.try_start_cm(lr.my_id, lr.my_name, false);
+                    }
                 } else {
                     self.update_failure_with_scope(failure, true, 0, FailureScope::Default);
                     if !self.begin_trusted_device().await {
                         return false;
+                    }
+                    if dex_requires_pin {
+                        // A valid PIN is necessary but not sufficient: wait for the operator's
+                        // explicit decision in the Connection Manager before sending PeerInfo.
+                        self.try_start_cm(lr.my_id, lr.my_name, false);
+                        return true;
                     }
                     if !self.send_logon_response_and_keep_alive().await {
                         return false;

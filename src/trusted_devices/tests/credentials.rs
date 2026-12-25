@@ -42,7 +42,7 @@ fn host_uuid_migrates_existing_id_credential_and_survives_id_rotation() {
     PeerConfig::set_trusted_device_v2(&old_id, saved.to_string(), Default::default()).unwrap();
 
     let mut credentials = Credentials::new(old_id.clone(), NAMESPACE.into(), &PUBLIC_KEY).unwrap();
-    credentials.set_host_uuid(&host_uuid);
+    credentials.set_host_identity(&host_uuid, "");
     assert_eq!(credentials.load().unwrap(), Some(token.clone()));
 
     let new_token = random_token().unwrap();

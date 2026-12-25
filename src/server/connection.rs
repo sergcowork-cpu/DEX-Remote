@@ -600,7 +600,7 @@ impl Connection<'_> {
         let hash = Hash {
             salt,
             challenge: Config::get_auto_password(6),
-            host_uuid: hbb_common::get_uuid().into(),
+            host_uuid: hbb_common::sodiumoxide::crypto::hash::sha256::hash(&hbb_common::get_uuid()).0.to_vec().into(),
             legacy_id: Config::get_option("dex_stable_id"),
             ..Default::default()
         };

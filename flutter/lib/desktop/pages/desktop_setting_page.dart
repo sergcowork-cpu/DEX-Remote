@@ -528,6 +528,9 @@ class _GeneralState extends State<_General> {
     (isMacOS && bind.mainIsInstalled() && bind.mainIsInstalledDaemon(prompt: false) && !bind.isCustomClient());
     final children = <Widget>[
       if (isWindows && bind.mainGetAppNameSync() == 'DEXRemote')
+        const _DexCloseToTrayOption(),
+
+      if (isWindows && bind.mainGetAppNameSync() == 'DEXRemote')
         const _DexAutoStartOption(),
       if (!isWeb && isWindows && !incomingOnly)
         _OptionCheckBox(
@@ -3540,5 +3543,80 @@ class _DexAutoStartOptionState extends State<_DexAutoStartOption> {
       contentPadding: EdgeInsets.zero,
     );
   }
+}
+
+
+/// DEX Remote: minimize to notification area when the main window is closed.
+class _DexCloseToTrayOption extends StatefulWidget {
+  const _DexCloseToTrayOption();
+
+  @override
+  State<_DexCloseToTrayOption> createState() => _DexCloseToTrayOptionState();
+}
+
+class _DexCloseToTrayOptionState extends State<_DexCloseToTrayOption> {
+  static const _key = r'HKCU\Software\DEXRemote';
+  bool _enabled = false;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final result = await Process.run('reg', [
+        'query', _key, '/v', 'CloseToTray',
+      ], runInShell: false);
+      if (mounted) setState(() {
+        _enabled = result.exitCode == 0;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _setEnabled(bool value) async {
+    setState(() => _loading = true);
+    try {
+      final result = value
+          ? await Process.run('reg', [
+              'add', _key, '/v', 'CloseToTray',
+              '/t', 'REG_SZ', '/d', '1', '/f',
+            ], runInShell: false)
+          : await Process.run('reg', [
+              'delete', _key, '/v', 'CloseToTray', '/f',
+            ], runInShell: false);
+      if (result.exitCode != 0) {
+        throw ProcessException('reg', [], result.stderr.toString(), result.exitCode);
+      }
+      if (mounted) setState(() {
+        _enabled = value;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не удалось изменить настройку сворачивания в трей')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => CheckboxListTile(
+    value: _enabled,
+    onChanged: _loading ? null : (value) {
+      if (value != null) _setEnabled(value);
+    },
+    title: const Text('При закрытии в трей'),
+    subtitle: _loading ? const LinearProgressIndicator() : null,
+    controlAffinity: ListTileControlAffinity.leading,
+    contentPadding: EdgeInsets.zero,
+  );
 }
 

@@ -173,7 +173,7 @@ struct SavedToken {
 pub(super) struct Credentials {
     peer_id: String,
     issuer: Issuer,
-    legacy: Option<(String, Issuer)>,
+    legacy: Vec<(String, Issuer)>,
 }
 
 impl Credentials {
@@ -184,7 +184,7 @@ impl Credentials {
                 namespace: format!("direct-ip:{peer_id}"),
                 public_key: None,
             },
-            legacy: None,
+            legacy: Vec::new(),
         }
     }
 
@@ -203,18 +203,27 @@ impl Credentials {
         })
     }
 
-    pub fn set_host_uuid(&mut self, host_uuid: &[u8]) {
+    pub fn set_host_identity(&mut self, host_uuid: &[u8], legacy_id: &str) {
         if host_uuid.is_empty() {
             return;
         }
         let stable_id = format!("uuid:{}", crate::encode64(host_uuid.to_vec()));
-        if self.peer_id == stable_id {
-            return;
+        if self.peer_id != stable_id {
+            self.legacy.push((self.peer_id.clone(), self.issuer.clone()));
+            self.peer_id = stable_id.clone();
+            if self.issuer.public_key.is_none() {
+                self.issuer.namespace = format!("direct-ip-uuid:{stable_id}");
+            }
         }
-        self.legacy = Some((self.peer_id.clone(), self.issuer.clone()));
-        self.peer_id = stable_id.clone();
-        if self.issuer.public_key.is_none() {
-            self.issuer.namespace = format!("direct-ip-uuid:{stable_id}");
+        // Keep the original rendezvous ID as a compatibility lookup for clients
+        // that have not yet migrated their saved token to the UUID key.
+        if !legacy_id.is_empty()
+            && legacy_id != self.peer_id
+            && self.issuer.public_key.is_some()
+            && !self.legacy.iter().any(|(id, _)| id == legacy_id)
+        {
+            let mut issuer = self.issuer.clone();
+            self.legacy.push((legacy_id.to_owned(), issuer));
         }
     }
 
@@ -229,10 +238,12 @@ impl Credentials {
                     "Ignoring invalid trusted-device credential; re-enrollment is available: {error}");
             }
         }
-        if let Some((legacy_id, legacy_issuer)) = &self.legacy {
+        for (legacy_id, legacy_issuer) in &self.legacy {
             let legacy_value = PeerConfig::get_trusted_device_v2(legacy_id)?;
             if !legacy_value.is_empty() {
-                return self.decode(&legacy_value, legacy_issuer);
+                if let Some(token) = self.decode(&legacy_value, legacy_issuer)? {
+                    return Ok(Some(token));
+                }
             }
         }
         Ok(None)

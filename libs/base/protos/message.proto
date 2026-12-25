@@ -335,6 +335,8 @@ message Hash {
   string challenge = 2;
   // Stable host identity, independent of the rendezvous ID.
   bytes host_uuid = 3;
+  // Previous rendezvous ID retained for one-time trusted-token migration.
+  string legacy_id = 4;
 }
 
 enum ClipboardFormat {

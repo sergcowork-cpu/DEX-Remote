@@ -345,6 +345,14 @@ class _ConnectionPageState extends State<ConnectionPage>
   Future<void> _dexConfigureServer() async {
     final host = TextEditingController(text: bind.mainGetOptionSync(key: 'custom-rendezvous-server'));
     final key = TextEditingController(text: bind.mainGetOptionSync(key: 'key'));
+    const spacing = 16.0;
+    final buttonShape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(8));
+    final buttonSize = const Size(144, 40);
+    InputDecoration fieldDecoration(String label, {String? hint}) => InputDecoration(
+      labelText: label, hintText: hint,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+    );
     String? error;
     bool saving = false;
     bool saved = false;
@@ -352,22 +360,29 @@ class _ConnectionPageState extends State<ConnectionPage>
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(builder: (ctx, update) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
+        contentPadding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+        actionsPadding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+        actionsAlignment: MainAxisAlignment.center,
+        actionsOverflowAlignment: OverflowBarAlignment.center,
         title: const Text('Сервер DEX Remote'),
         content: SizedBox(width: 420, child: SingleChildScrollView(child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text('Введите адрес своего RustDesk Server OSS и его публичный ключ id_ed25519.pub. Пустые поля отключают подключения по номеру.'),
-            const SizedBox(height: 12),
-            TextField(controller: host, enabled: !saving, decoration: const InputDecoration(labelText: 'Адрес ID-сервера', hintText: 'remote.example.com')),
-            const SizedBox(height: 10),
-            TextField(controller: key, enabled: !saving, decoration: const InputDecoration(labelText: 'Публичный ключ сервера')),
+            const SizedBox(height: spacing),
+            TextField(controller: host, enabled: !saving, decoration: fieldDecoration('Адрес ID-сервера', hint: 'remote.example.com:21116')),
+            const SizedBox(height: spacing),
+            TextField(controller: key, enabled: !saving, decoration: fieldDecoration('Публичный ключ сервера')),
             if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(error!, style: TextStyle(color: MyTheme.dexError(ctx)))),
             if (saving) const LinearProgressIndicator(),
           ],
         ))),
         actions: [
-          TextButton(onPressed: saving ? null : () => Navigator.pop(ctx), child: const Text('Отмена')),
-          ElevatedButton(onPressed: saving ? null : () async {
+          OutlinedButton(style: OutlinedButton.styleFrom(fixedSize: buttonSize, shape: buttonShape), onPressed: saving ? null : () => Navigator.pop(ctx), child: const Text('Отмена')),
+          ElevatedButton(style: ElevatedButton.styleFrom(fixedSize: buttonSize, shape: buttonShape), onPressed: saving ? null : () async {
             final h = host.text.trim();
             final k = key.text.trim();
             if ((h.isEmpty != k.isEmpty) || (h.isNotEmpty && (!_dexKeyValid(k) || RegExp(r'[\s/@?#]').hasMatch(h)))) {
@@ -398,7 +413,8 @@ class _ConnectionPageState extends State<ConnectionPage>
       await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
         title: const Text('Настройки сохранены'),
         content: const Text('Закройте и снова запустите DEX Remote для применения настроек сервера.'),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('ОК'))],
+        actionsAlignment: MainAxisAlignment.center,
+        actions: [ElevatedButton(style: ElevatedButton.styleFrom(fixedSize: buttonSize, shape: buttonShape), onPressed: () => Navigator.pop(ctx), child: const Text('ОК'))],
       ));
     }
   }

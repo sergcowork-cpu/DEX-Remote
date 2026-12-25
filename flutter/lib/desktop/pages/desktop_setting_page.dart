@@ -527,6 +527,8 @@ class _GeneralState extends State<_General> {
     final showAutoUpdate = (isWindows && bind.mainIsInstalled()) ||
     (isMacOS && bind.mainIsInstalled() && bind.mainIsInstalledDaemon(prompt: false) && !bind.isCustomClient());
     final children = <Widget>[
+      if (isWindows && bind.mainGetAppNameSync() == 'DEXRemote')
+        const _DexAutoStartOption(),
       if (!isWeb && isWindows && !incomingOnly)
         _OptionCheckBox(
           context,
@@ -3454,3 +3456,89 @@ void changeSocks5Proxy() async {
 }
 
 //#endregion
+
+/// DEX Remote portable/installed Windows auto-start preference.
+/// Stored per-user; no administrator rights are required.
+class _DexAutoStartOption extends StatefulWidget {
+  const _DexAutoStartOption();
+
+  @override
+  State<_DexAutoStartOption> createState() => _DexAutoStartOptionState();
+}
+
+class _DexAutoStartOptionState extends State<_DexAutoStartOption> {
+  static const _runKey = r'Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+  static const _valueName = 'DEXRemote';
+  bool _enabled = false;
+  bool _loading = true;
+
+  String get _executablePath {
+    final portablePath = Platform.environment['DEX_PORTABLE_EXE_PATH'];
+    if (portablePath != null && portablePath.isNotEmpty) {
+      return portablePath;
+    }
+    return Platform.resolvedExecutable;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final result = await Process.run('reg', [
+        'query', 'HKCU\\$_runKey', '/v', _valueName,
+      ], runInShell: false);
+      if (mounted) {
+        setState(() {
+          _enabled = result.exitCode == 0;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _setEnabled(bool value) async {
+    setState(() => _loading = true);
+    try {
+      final result = value
+          ? await Process.run('reg', [
+              'add', 'HKCU\\$_runKey', '/v', _valueName,
+              '/t', 'REG_SZ', '/d', '"$_executablePath"', '/f',
+            ], runInShell: false)
+          : await Process.run('reg', [
+              'delete', 'HKCU\\$_runKey', '/v', _valueName, '/f',
+            ], runInShell: false);
+      if (result.exitCode != 0) {
+        throw ProcessException('reg', [], result.stderr.toString(), result.exitCode);
+      }
+      if (mounted) setState(() { _enabled = value; _loading = false; });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не удалось изменить автозапуск Windows')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CheckboxListTile(
+      value: _enabled,
+      onChanged: _loading ? null : (value) {
+        if (value != null) _setEnabled(value);
+      },
+      title: const Text('Автозапуск при загрузке'),
+      subtitle: _loading ? const LinearProgressIndicator() : null,
+      controlAffinity: ListTileControlAffinity.leading,
+      contentPadding: EdgeInsets.zero,
+    );
+  }
+}
+

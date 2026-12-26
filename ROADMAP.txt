@@ -30,7 +30,7 @@ DEX REMOTE — ROADMAP
 - отзыв всех разрешений доступен в настройках и выполняется через IPC на управляемом компьютере;
 - отзыв проверяется повторно перед авторизацией;
 - независимая 2FA не отключается.
-[CI в процессе на момент среза] Run 51848697496: Access Manager, hbbs/hbbr, bridge и Ubuntu package успешны; Windows x64 build выполняется.
+[CI] Run 51848697496 завершился с ошибкой Windows x64: E0433, `log` не найден в `src/server/connection/trusted_devices.rs:159`. Остальные jobs (Access Manager, hbbs/hbbr, bridge, Ubuntu package) успешны.
 [Не принято] Функциональные тесты на двух реальных Windows-ПК, включая отрицательные сценарии и отзыв, ещё не проведены.
 
 3. ОТКРЫТЫЕ ЭТАПЫ
@@ -55,3 +55,8 @@ DEX REMOTE — ROADMAP
 - Политики Access Manager не включать до завершения SEC.
 - Не открывать прямые порты hbbr в Интернет до устранения критических дефектов.
 - Сборка CI не является функциональной приёмкой.
+
+
+26.12.2026 — исправление Windows build
+[Код внесён] Commit e1d1ec1a83d1d926d4ff415e82e60a99a305e50d: заменён вызов log::warn! на super::log::warn! в дочернем модуле connection/trusted_devices.rs; родительский server module импортирует log из hbb_common.
+[CI queued] Run 51873336195 — ожидает выполнения. Windows клиент пока не готов к использованию до успешной Windows x64 сборки и runtime проверки.

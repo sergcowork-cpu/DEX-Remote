@@ -69,3 +69,11 @@ DEX REMOTE — PROJECT_LOG
 - Нужны отрицательные тесты: пустой PIN, неверный PIN, постоянный пароль вместо PIN, отсутствие токена, поддельный/отозванный токен, прямой IP, повторное подключение после смены External ID, отзыв во время ожидания.
 - Нужно подтвердить сохранение токена после перезапуска клиента и хоста.
 - Не включать политики Access Manager и не обновлять VPS до полного завершения SEC.
+
+
+26.12.2026 — Windows x64 CI failure and fix
+- Run 51848697496 завершился failure на job x86_64-pc-windows-msvc; точная ошибка E0433: undeclared crate or module `log` в src/server/connection/trusted_devices.rs:159. Остальные jobs: Access Manager/API tests, hbbs/hbbr, Flutter–Rust bridge, Ubuntu package — success.
+- Root cause: дочерний модуль использовал `log::warn!`, но crate `log` напрямую не импортирован в scope этого модуля; родительский server.rs импортирует логгер через `hbb_common::log`.
+- Fix commit e1d1ec1a83d1d926d4ff415e82e60a99a305e50d: вызов заменён на `super::log::warn!`, доступный через родительский модуль connection.
+- Новый CI run 51873336195 создан, на момент записи queued; результат компиляции ещё не подтверждён.
+- Вывод: Windows клиент не готов к работе. Не распространять и не устанавливать как релизный артефакт до green Windows build и проверки запуска/подключения.

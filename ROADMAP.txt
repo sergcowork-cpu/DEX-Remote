@@ -1,8 +1,8 @@
 DEX REMOTE — ROADMAP
-Актуальный срез: 25.12.2026
+Актуальный срез: 26.12.2026
 Репозиторий: sergcowork-cpu/DEX-Remote
 Рабочая ветка: dex-remote-1.0
-Контрольный кодовый HEAD: ab55250e7c696b9cfced30908675530d97053a39
+Контрольный кодовый HEAD: 47328bb8c38c711fdf2140ffb1163060ec470619
 
 1. ВЫПОЛНЕНО РАНЕЕ
 [Код + CI] Базовый portable Windows-клиент, собственный сервер, unified GitHub CI, native installer.

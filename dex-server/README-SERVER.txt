@@ -130,7 +130,7 @@ DEX_SERVER_HOST из него. Аргумент команды не меняет
    sudo systemctl status dex-remote-access dex-remote-hbbs dex-remote-hbbr --no-pager
    sudo systemctl is-active dex-remote-access dex-remote-hbbs dex-remote-hbbr
    curl -fsS http://127.0.0.1:21120/v1/policy
-   curl -I http://127.0.0.1:8080/
+   curl -fsS http://127.0.0.1:8080/ -o /dev/null
    sudo ss -lntup
 
 Все три службы должны быть active.

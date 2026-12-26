@@ -156,7 +156,7 @@ impl Connection<'_> {
             Err(error) => {
                 // A failed enrollment must not turn a manually approved session into a denial.
                 // No token is issued, so the next connection will require manual approval again.
-                log::warn!("Could not save DEX Remote always-allow permission: {error:#}");
+                super::log::warn!("Could not save DEX Remote always-allow permission: {error:#}");
             }
         }
         true

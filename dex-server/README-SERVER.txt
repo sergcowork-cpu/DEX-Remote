@@ -1,145 +1,275 @@
-DEX REMOTE — ИНСТРУКЦИЯ ПО УСТАНОВКЕ И РАЗВЁРТЫВАНИЮ СЕРВЕРА
-Версия документа: 1.0
-Поддерживаемая конфигурация native installer: Ubuntu Server 24.04 LTS, x86_64.
-Пакет содержит hbbs, hbbr, Access Manager и native systemd installer.
+DEX REMOTE — ИНСТРУКЦИЯ ПО УСТАНОВКЕ СЕРВЕРА
+Версия 2.0 | 26.12.2026
+Пакет: DEX-Server-Ubuntu24.04-amd64
+Native-развёртывание: Ubuntu Server 24.04 LTS x86_64.
 
-1. СОСТАВ И ТРЕБОВАНИЯ
-- VPS с публичным IPv4 или DNS-именем.
-- Ubuntu Server 24.04 LTS x86_64.
-- Доступ sudo/root и исходящий доступ в Интернет для установки системных зависимостей.
-- Публичное DNS-имя рекомендуется; если используется DNS, A-запись должна указывать на VPS.
-- Открытые сетевые порты на firewall/security group согласно разделу 3.
-- Пакет DEX-Server-Ubuntu24.04-amd64.zip, полученный из доверенного GitHub Actions run/release.
+0. КАКОЙ АРТЕФАКТ СКАЧИВАТЬ
 
-Native installer проверяет Ubuntu 24.04 и архитектуру x86_64. Не запускайте его на другой ОС
-или архитектуре. Docker Compose — отдельный вариант развёртывания; не смешивайте его
-с native systemd установкой на одном хосте.
+GitHub → DEX-Remote → Actions → DEX unified test and build → выберите нужный успешный run.
+В разделе Artifacts скачайте DEX-Server-Ubuntu24.04-amd64.
 
-2. ПРОВЕРКА ПАКЕТА
-1) Передайте ZIP на VPS или распакуйте на администраторском ПК.
-2) Если рядом есть SHA256SUMS.txt, проверьте архив по опубликованной сумме.
-3) Распакуйте пакет:
-   unzip DEX-Server-Ubuntu24.04-amd64.zip -d dex-server-package
-4) Убедитесь, что внутри есть каталог dex-server, install-native.sh,
-   access_manager.py и server-bin/hbbs, server-bin/hbbr.
-5) Проверьте архитектуру бинарных файлов:
-   file dex-server/server-bin/hbbs dex-server/server-bin/hbbr
-   Ожидается ELF 64-bit x86-64.
+GitHub скачивает внешний ZIP. После распаковки ZIP внутри находятся:
+- DEX-Server-Ubuntu24.04-amd64.tar.gz — собственно серверный пакет;
+- SHA256SUMS.txt — контрольная сумма TAR.GZ.
 
-3. СЕТЕВОЙ ДОСТУП И FIREWALL
-Откройте на VPS и во внешней панели провайдера:
-- TCP 21115 — сервер ID/тестирование NAT;
-- TCP 21116 и UDP 21116 — сервер ID и обмен данными;
-- TCP 21117 — relay;
-- TCP 21118/21119 не открывайте без отдельной конфигурации и необходимости.
-Если конкретная сборка/схема подключения требует дополнительные порты, сверяйтесь
-с конфигурацией именно этой версии.
+Важно: не передавайте внешний ZIP установщику. На VPS передаются оба внутренних файла.
+Оба файла должны быть из одного и того же run. Не смешивайте разные сборки.
 
-НЕ публикуйте в Интернет:
-- TCP 8080 — административная web-панель Access Manager;
-- TCP 21120 — внутренний API Access Manager.
-Эти интерфейсы должны оставаться доступными только локально на VPS.
-Не открывайте все порты диапазоном и не отключайте firewall целиком.
+1. ПОДГОТОВКА VPS
 
-Пример UFW (проверьте, что SSH-порт уже разрешён, прежде чем включать UFW):
+Требуется Ubuntu Server 24.04 LTS x86_64, публичный IPv4 или DNS, sudo и SSH.
+
+Подключитесь (замените user и SERVER):
+   ssh user@SERVER
+
+Проверьте ОС и архитектуру:
+   . /etc/os-release && echo "$PRETTY_NAME"
+   uname -m
+
+Ожидается Ubuntu 24.04 и x86_64.
+
+2. РАСПАКОВКА АРТЕФАКТА И ПЕРЕДАЧА НА VPS
+
+Windows PowerShell на компьютере, где скачан внешний ZIP:
+   Expand-Archive -LiteralPath .\DEX-Server-Ubuntu24.04-amd64.zip -DestinationPath .\DEX-Server-artifact -Force
+   Get-ChildItem .\DEX-Server-artifact -Recurse
+
+Найдите DEX-Server-Ubuntu24.04-amd64.tar.gz и SHA256SUMS.txt. Передайте оба файла:
+   scp .\DEX-Server-artifact\DEX-Server-Ubuntu24.04-amd64.tar.gz user@SERVER:/tmp/
+   scp .\DEX-Server-artifact\SHA256SUMS.txt user@SERVER:/tmp/
+
+Если файлы распакованы во вложенный каталог, укажите фактические пути из Get-ChildItem.
+
+Linux на компьютере, где скачан внешний ZIP:
+   mkdir -p "$HOME/DEX-Server-artifact"
+   unzip DEX-Server-Ubuntu24.04.zip -d "$HOME/DEX-Server-artifact"
+   find "$HOME/DEX-Server-artifact" -maxdepth 3 -type f -print
+   scp "$HOME/DEX-Server-artifact/DEX-Server-Ubuntu24.04-amd64.tar.gz" user@SERVER:/tmp/
+   scp "$HOME/DEX-Server-artifact/SHA256SUMS.txt" user@SERVER:/tmp/
+
+Если файлы вложены в дополнительную папку, скорректируйте пути по выводу find.
+
+3. ПРОВЕРКА И РАСПАКОВКА НА VPS
+
+Подключитесь:
+   ssh user@SERVER
+
+Проверьте наличие файлов и контрольную сумму:
+   ls -lh /tmp/DEX-Server-Ubuntu24.04-amd64.tar.gz /tmp/SHA256SUMS.txt
+   cd /tmp
+   sha256sum -c SHA256SUMS.txt
+
+Должно быть:
+   DEX-Server-Ubuntu24.04-amd64.tar.gz: OK
+
+Если FAILED — не продолжайте, скачайте заново оба файла из одного run.
+
+Распакуйте:
+   mkdir -p "$HOME/dex-remote-build"
+   tar -xzf /tmp/DEX-Server-Ubuntu24.04-amd64.tar.gz -C "$HOME/dex-remote-build"
+   cd "$HOME/dex-remote-build/dex-server"
+
+Проверьте файлы, архитектуру и синтаксис:
+   ls -l install-native.sh access_manager.py server-bin/hbbs server-bin/hbbr README-SERVER.txt
+   file server-bin/hbbs server-bin/hbbr
+   bash -n install-native.sh
+
+Ожидается ELF 64-bit x86-64.
+
+4. FIREWALL
+
+Разрешите входящие подключения в firewall VPS и в панели провайдера:
+- TCP 21115
+- TCP 21116
+- UDP 21116
+- TCP 21117
+
+НЕ открывайте для Интернета TCP 8080 (панель) и TCP 21120 (внутренний API).
+
+Для UFW сначала разрешите SSH:
    sudo ufw allow OpenSSH
    sudo ufw allow 21115/tcp
    sudo ufw allow 21116/tcp
    sudo ufw allow 21116/udp
    sudo ufw allow 21117/tcp
-   sudo ufw status
-Включайте UFW только после проверки правил и наличия доступа по SSH.
+   sudo ufw status verbose
 
-4. УСТАНОВКА NATIVE SYSTEMD
-1) Подключитесь к VPS по SSH.
-2) Перейдите в каталог с распакованным пакетом:
-   cd dex-server-package/dex-server
-3) Запустите установщик с публичным IP или DNS-именем сервера:
+Только после проверки SSH-правила и если UFW ещё не включён:
+   sudo ufw enable
+
+Если firewall уже настроен, не сбрасывайте его — добавьте только недостающие правила.
+
+5. ПЕРВИЧНАЯ NATIVE SYSTEMD УСТАНОВКА — РЕКОМЕНДУЕТСЯ
+
+Из каталога "$HOME/dex-remote-build/dex-server" выполните:
    sudo bash install-native.sh remote.example.com
-   Замените remote.example.com на фактический адрес. Не указывайте http://, https:// или порт.
-4) Установщик:
-   - проверит Ubuntu 24.04 x86_64;
-   - установит необходимые системные библиотеки;
-   - создаст системного пользователя dex-remote;
-   - установит hbbs/hbbr и Access Manager;
-   - создаст systemd-службы dex-remote-access, dex-remote-hbbs, dex-remote-hbbr;
-   - включит автозапуск служб;
-   - создаст каталог данных /opt/dex-remote/data.
-5) В конце установщик выведет публичный ключ сервера. Это публичная часть:
-   /opt/dex-remote/data/id_ed25519.pub
-   Её можно использовать для настройки/сборки клиента. Приватный ключ
-   /opt/dex-remote/data/id_ed25519 не передавайте клиентам и третьим лицам.
 
-Если файл /opt/dex-remote/server.env уже существует, установщик использует сохранённый
-DEX_SERVER_HOST, а не новый аргумент. Для изменения адреса требуется отдельное
-согласованное изменение конфигурации.
+Замените remote.example.com на публичный IP или DNS VPS. Не добавляйте схему http://,
+https:// или номер порта. Пример:
+   sudo bash install-native.sh 203.0.113.10
 
-5. ПРИВЯЗКА WINDOWS-КЛИЕНТА К СЕРВЕРУ
-Для встроенной привязки публичного ключа в CI:
-1) Откройте GitHub repository settings → Secrets and variables → Actions.
-2) Создайте repository secret с именем DEX_SERVER_PUBLIC_KEY.
-3) В значение поместите только содержимое id_ed25519.pub (одна строка).
-4) Запустите следующую сборку клиента после добавления секрета.
-Не добавляйте приватный id_ed25519 в GitHub Secrets для этой цели и никогда не публикуйте его.
-Если secret не задан, используйте только предусмотренный клиентом способ настройки
-публичного ключа и обязательно проверьте, что клиент подключается к вашему серверу.
+Установщик проверит ОС, поставит зависимости, создаст пользователя dex-remote,
+установит hbbs/hbbr и Access Manager, создаст systemd-службы и каталог
+/opt/dex-remote/data, включит автозапуск и создаст ключ сервера, если его нет.
 
-6. ПРОВЕРКА СЛУЖБ И СОСТОЯНИЯ
-   sudo systemctl status dex-remote-access dex-remote-hbbs dex-remote-hbbr
+Получить публичный ключ:
+   sudo cat /opt/dex-remote/data/id_ed25519.pub
+
+Проверить наличие ключей:
+   sudo test -s /opt/dex-remote/data/id_ed25519
+   sudo test -s /opt/dex-remote/data/id_ed25519.pub
+
+Публичный ключ разрешено использовать в клиентской сборке. Приватный ключ
+/opt/dex-remote/data/id_ed25519 не передавайте клиентам и не публикуйте.
+
+ВАЖНО: если /opt/dex-remote/server.env уже существует, установщик берёт
+DEX_SERVER_HOST из него. Аргумент команды не меняет адрес существующего сервера.
+
+6. ПРОВЕРКА СЕРВЕРА
+
+   sudo systemctl status dex-remote-access dex-remote-hbbs dex-remote-hbbr --no-pager
    sudo systemctl is-active dex-remote-access dex-remote-hbbs dex-remote-hbbr
-   sudo ss -lntup
    curl -fsS http://127.0.0.1:21120/v1/policy
-   curl -fsS http://127.0.0.1:8080/
+   curl -I http://127.0.0.1:8080/
+   sudo ss -lntup
+
+Все три службы должны быть active.
+
 Журналы:
    sudo journalctl -u dex-remote-access -n 100 --no-pager
    sudo journalctl -u dex-remote-hbbs -n 100 --no-pager
    sudo journalctl -u dex-remote-hbbr -n 100 --no-pager
 
-7. РЕЗЕРВНОЕ КОПИРОВАНИЕ И ОБНОВЛЕНИЕ
-Важные данные:
-- /opt/dex-remote/data/ — ключи сервера, база Access Manager и состояние;
-- /opt/dex-remote/server.env — адрес сервера;
-- /opt/dex-remote/access_manager.py и /opt/dex-remote/bin/ — установленные компоненты.
-Перед обновлением сделайте резервную копию данных и конфигурации. Установщик создаёт
-backup перед обновлением существующих бинарных файлов в:
-   /opt/dex-remote/backups/
-Не удаляйте каталог data и приватный ключ при обновлении. Используйте пакет одной версии
-и проверяйте SHA256 до установки. Не обновляйте рабочий сервер без окна обслуживания
-и плана отката.
+Если служба не запускается:
+   sudo journalctl -u ИМЯ_СЛУЖБЫ -b --no-pager
 
-8. АДМИНИСТРИРОВАНИЕ И БЕЗОПАСНОСТЬ
-- Web-панель по умолчанию слушает локальный интерфейс; доступ к ней организуйте через SSH tunnel,
-  а не публикацию порта 8080.
-- Не публикуйте API Access Manager на 21120.
-- Политики обязательных registration/relay keys в текущей конфигурации оставляйте выключенными,
-  пока отдельно не завершены тестирование и аудит SEC. Не включайте их по этой инструкции.
-- Ограничьте SSH доступ, используйте ключевую аутентификацию и обновляйте Ubuntu.
-- Защитите резервные копии: они содержат чувствительные данные.
-- Никому не передавайте приватный ключ сервера, PIN и токены доверенных устройств.
+7. ПРИВЯЗКА WINDOWS-КЛИЕНТА
 
-Пример SSH tunnel для локального доступа к панели:
-   ssh -L 8080:127.0.0.1:8080 user@SERVER
-После установления туннеля откройте на своём ПК http://127.0.0.1:8080.
+Получите публичный ключ:
+   sudo cat /opt/dex-remote/data/id_ed25519.pub
 
-9. ОСТАНОВКА И УДАЛЕНИЕ
-Остановить службы:
+GitHub → Repository → Settings → Secrets and variables → Actions.
+Создайте Repository secret:
+   Name: DEX_SERVER_PUBLIC_KEY
+   Value: полная строка из id_ed25519.pub
+
+Запустите следующую сборку Windows-клиента. Добавляйте только публичный ключ.
+Не добавляйте id_ed25519 (без .pub) в Secrets и не публикуйте его.
+В клиенте укажите IP/DNS сервера в ID Server и Relay Server, если эти поля
+доступны в используемой версии.
+
+8. ОБНОВЛЕНИЕ СУЩЕСТВУЮЩЕГО NATIVE СЕРВЕРА НОВОЙ СБОРКОЙ
+
+Скачайте артефакт нового run, распакуйте внешний ZIP и передайте новые TAR.GZ
+и SHA256SUMS.txt на VPS командами разделов 2–3. Проверка SHA256 обязательна.
+
+Перейдите именно в каталог новой сборки:
+   cd "$HOME/dex-remote-build/dex-server"
+
+Сделайте дополнительную резервную копию:
+   sudo tar -czf "/root/dex-remote-manual-backup-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" -C /opt/dex-remote bin data access_manager.py server.env
+
+Посмотрите автоматические резервные копии установщика:
+   sudo ls -lt /opt/dex-remote/backups/
+
+Запустите обновление:
+   sudo bash install-native.sh
+
+При существующем server.env адрес сохранится. Установщик остановит службы и перед
+заменой файлов создаст архив в /opt/dex-remote/backups/.
+
+Проверьте результат:
+   sudo systemctl is-active dex-remote-access dex-remote-hbbs dex-remote-hbbr
+   curl -fsS http://127.0.0.1:21120/v1/policy
+   sudo journalctl -u dex-remote-access -n 50 --no-pager
+   sudo journalctl -u dex-remote-hbbs -n 50 --no-pager
+   sudo journalctl -u dex-remote-hbbr -n 50 --no-pager
+
+Не удаляйте резервные копии до завершения проверки.
+
+9. ОТКАТ ПОСЛЕ НЕУДАЧНОГО ОБНОВЛЕНИЯ
+
+Выберите нужную резервную копию:
+   sudo ls -lt /opt/dex-remote/backups/pre-update-*.tar.gz
+
+Остановите службы:
    sudo systemctl stop dex-remote-hbbs dex-remote-hbbr dex-remote-access
-Отключить автозапуск:
-   sudo systemctl disable dex-remote-hbbs dex-remote-hbbr dex-remote-access
-Удаление файлов, пользователя, базы и ключей выполняйте только после резервного копирования
-и осознанного решения. Удаление /opt/dex-remote/data безвозвратно уничтожит ключ сервера
-и состояние Access Manager.
 
-10. DOCKER COMPOSE
-В составе пакета есть compose.yml и Dockerfile. Это альтернативный вариант запуска,
-а не обязательный шаг native installer. Перед запуском подготовьте каталог data,
-задайте DEX_SERVER_HOST в окружении и убедитесь, что образы собраны/доступны.
-Не запускайте Docker Compose параллельно с native systemd службами на тех же портах.
-Для Docker используйте отдельную проверенную процедуру и не переносите команды native
-установки на Docker-развёртывание.
+Восстановите архив, указав полный путь выбранного файла:
+   sudo tar -xzf /PATH/TO/BACKUP.tar.gz -C /opt/dex-remote
 
-11. ОГРАНИЧЕНИЯ ТЕКУЩЕЙ ВЕРСИИ
-Успешная сборка пакета не подтверждает полную функциональную и security-приёмку.
-Не используйте сервер как единственную защиту критически важных данных до завершения
-сетевых и security тестов DEX Remote. Перед обновлением production VPS сначала проверьте
-пакет на отдельном тестовом сервере.
+Проверьте владельца данных:
+   sudo chown -R dex-remote:dex-remote /opt/dex-remote/data
+
+Запустите службы:
+   sudo systemctl daemon-reload
+   sudo systemctl start dex-remote-access
+   sudo systemctl start dex-remote-hbbs dex-remote-hbbr
+   sudo systemctl is-active dex-remote-access dex-remote-hbbs dex-remote-hbbr
+
+Архив содержит bin, data, access_manager.py и server.env. Не удаляйте data:
+там находятся ключи сервера и база Access Manager.
+
+10. ДОСТУП К ПАНЕЛИ ТОЛЬКО ЧЕРЕЗ SSH
+
+Не открывайте порт 8080 в firewall. На своём ПК:
+   ssh -L 8080:127.0.0.1:8080 user@SERVER
+
+Пока туннель открыт, откройте в браузере:
+   http://127.0.0.1:8080
+
+Порт 21120 также не публикуйте.
+
+11. DOCKER COMPOSE — АЛЬТЕРНАТИВНЫЙ ЭКСПЕРИМЕНТАЛЬНЫЙ ВАРИАНТ
+
+CI проверяет compose config, сборку образов и команды --help. Полноценная
+эксплуатационная проверка Docker-развёртывания не подтверждена. Для рабочего
+VPS рекомендуется native systemd установка из разделов 1–10.
+
+Не запускайте Docker одновременно с native systemd службами на одном VPS:
+они используют одинаковые порты.
+
+Установите Docker из репозитория Ubuntu:
+   sudo apt-get update
+   sudo apt-get install -y docker.io docker-compose-v2
+   sudo systemctl enable --now docker
+
+Перейдите в распакованный каталог dex-server:
+   cd "$HOME/dex-remote-build/dex-server"
+
+Создайте конфигурацию:
+   cp .env.example .env
+   nano .env
+
+В файле задайте фактический адрес:
+   DEX_SERVER_HOST=remote.example.com
+
+Создайте каталог данных:
+   mkdir -p data
+
+Проверьте Compose:
+   sudo docker compose -f compose.yml config
+
+Соберите образы и запустите:
+   sudo docker compose -f compose.yml up -d --build
+
+Проверьте контейнеры и журналы:
+   sudo docker compose -f compose.yml ps
+   sudo docker compose -f compose.yml logs --tail=100
+
+Остановите без удаления данных:
+   sudo docker compose -f compose.yml down
+
+Данные Docker находятся в dex-server/data. Не удаляйте этот каталог.
+Docker-путь экспериментальный; не смешивайте команды Docker и native systemd.
+
+12. БЕЗОПАСНОСТЬ
+
+- Не публикуйте TCP 8080 и TCP 21120.
+- Не включайте обязательные registration/relay key policies без отдельной
+  завершённой проверки безопасности и согласованного решения.
+- Не передавайте приватный ключ сервера, PIN и токены доверенных устройств.
+- Защищайте резервные копии.
+- Успешная сборка CI не означает полной функциональной или security-приёмки.
+- До завершения сетевых и security тестов учитывайте экспериментальный статус DEX Remote.
+- Перед обновлением production VPS сначала проверьте новую сборку на тестовом VPS.

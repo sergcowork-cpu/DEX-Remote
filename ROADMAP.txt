@@ -68,3 +68,8 @@ DEX REMOTE — ROADMAP
 - dex-server/README-SERVER.txt включён в каталог dex-server, который целиком упаковывается в DEX-Server-Ubuntu24.04-amd64.tar.gz.
 - Следующая сборка запускается изменением .github/workflows/dex-windows.yml; в workflow уже предусмотрен trigger по этому пути.
 - Проверка содержимого артефактов следующего CI run остаётся обязательной.
+
+
+26.12.2026 — уточнение серверной инструкции
+[Код внесён] README-SERVER.txt обновлён до v2.0: точные имена артефактов GitHub Actions, распаковка внешнего ZIP, передача внутреннего TAR.GZ и SHA256SUMS.txt, команды проверки, первичной native установки, обновления, rollback, firewall, диагностики и отдельный экспериментальный Docker Compose путь.
+[Проверить] Следующий server package artifact должен содержать dex-server/README-SERVER.txt v2.0 внутри TAR.GZ.

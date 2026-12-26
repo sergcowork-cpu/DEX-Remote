@@ -87,3 +87,9 @@ DEX REMOTE — PROJECT_LOG
 - Server package job архивирует каталог dex-server целиком, поэтому dex-server/README-SERVER.txt включается в DEX-Server-Ubuntu24.04-amd64.tar.gz автоматически.
 - Commit a459b5ffae636cf5fdc6d0528c975ec738150ebf.
 - Следующий CI run запускается изменением .github/workflows/dex-windows.yml; после сборки необходимо проверить оба артефакта и наличие TXT внутри.
+
+
+26.12.2026 — README-SERVER v2.0, точные команды для каждой поставки
+- Устранена неточность: GitHub Actions artifact download — внешний ZIP-контейнер; фактический серверный пакет внутри него — DEX-Server-Ubuntu24.04-amd64.tar.gz плюс SHA256SUMS.txt. Ранее документ ошибочно описывал ZIP как непосредственно устанавливаемый пакет.
+- README-SERVER.txt дополнен пошаговыми командами PowerShell/Linux для извлечения внешнего ZIP и scp на VPS; командами проверки SHA256; распаковки и проверки архитектуры; UFW; native systemd install; проверки служб/API/логов; передачи публичного ключа в GitHub Actions secret; обновления с резервной копией; отката; SSH-туннеля; альтернативного экспериментального Docker Compose пути с точными командами.
+- Docker-путь явно обозначен как экспериментальный: CI проверяет compose config, сборку образов и --help, но runtime deployment не подтверждён. Native systemd обозначен как рекомендуемый.

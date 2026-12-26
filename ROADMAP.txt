@@ -79,7 +79,7 @@ DEX REMOTE — ROADMAP
 [Код внесён] Добавлен планировщик сравнений продуктовых файлов с последней успешной сборкой отдельно для сервера и Windows-клиента. Документация/CI/ROADMAP/PROJECT_LOG не запускают продуктовую сборку; server и Windows могут собираться независимо.
 [Код внесён] Добавлены аннотированные Git-теги baseline только после успешной публикации артефакта; при отсутствии тегов используется bootstrap по предыдущим успешным Actions runs с соответствующим артефактом.
 [Код внесён] Добавлен workflow_dispatch input force_rebuild для принудительной пересборки обоих компонентов.
-[Проверить CI] Проверить сценарии: docs-only => no changes; server-only => server build; client-only => Windows build; force => оба; failed job => baseline tag не публикуется.
+[CI success] Run 51940765854: planner tests passed (9 tests); server and Windows jobs correctly skipped; обе компоненты UNCHANGED относительно успешной сборки 51882464459. Run 51940846844 подтвердил повторный docs/CI-only push: workflow success, продуктовые jobs skipped.
 
 
 26.12.2026 — уточнение планировщика сборки

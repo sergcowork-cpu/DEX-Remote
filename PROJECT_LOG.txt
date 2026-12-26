@@ -108,7 +108,10 @@ DEX REMOTE — PROJECT_LOG
 - После успешной сборки компонент получает аннотированный тег dex-server-build-RUN-ATTEMPT или dex-windows-build-RUN-ATTEMPT с source commit и именем артефакта. Неуспешная/пропущенная сборка не двигает baseline.
 - Для workflow_dispatch добавлен force_rebuild=true, позволяющий намеренно пересобрать оба компонента без изменений исходников.
 - Добавлены unit tests для no-change, docs-only, server-only, Windows-only, force, недоступного baseline и безопасной публикации тегов.
-- Результат CI после коммита ещё требуется проверить; рабочий VPS не затрагивается.
+- Первый тестовый прогон выявил дефект выбора тега при одинаковом taggerdate; после выбора baseline по числовым run_id/run_attempt все 9 unit tests прошли.
+- CI run 51940765854 завершился success: plan job success, access-manager-tests/build-server/package-server/build-client skipped; обе компоненты распознаны как UNCHANGED относительно run 51882464459 (commit c6b3412a798f608fbbff1d54be84a6761d51e10d, оба артефакта доступны).
+- CI run 51940846844 (последующее изменение только PROJECT_LOG) также завершился success; тесты планировщика прошли, продуктовые jobs skipped. Это подтвердило, что изменения истории проекта не вызывают новую сборку.
+- Рабочий VPS и production-сервер не затрагивались.
 
 
 26.12.2026 — исправление теста и baseline selection

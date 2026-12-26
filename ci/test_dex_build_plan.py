@@ -112,7 +112,7 @@ class BuildPlanTests(unittest.TestCase):
         self.write(".github/workflows/dex-release.yml", "workflow changed\n")
         self.commit("CI and project notes")
         plan = self.plan()
-        self.assertTrue(plan["components"]["server"]["changed"])
+        self.assertFalse(plan["components"]["server"]["changed"])
         self.assertFalse(plan["components"]["windows"]["changed"])
 
     def test_non_ancestor_baseline_fails_closed(self):

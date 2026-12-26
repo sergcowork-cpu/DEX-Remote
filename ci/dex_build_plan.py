@@ -16,7 +16,7 @@ COMPONENTS = {
     "server": {
         "tag_prefix": "dex-server-build-",
         "artifact": "DEX-Server-Ubuntu24.04-amd64",
-        "paths": ("dex-server", ".github/workflows/dex-release.yml"),
+        "paths": ("dex-server",),
     },
     "windows": {
         "tag_prefix": "dex-windows-build-",
@@ -54,9 +54,10 @@ def api_json(url: str, token: str):
 def tag_baseline(root: Path, component: str):
     prefix = COMPONENTS[component]["tag_prefix"]
     refs = git(
-        root, "for-each-ref", "--sort=-taggerdate", "--format=%(refname:short)",
+        root, "for-each-ref", "--format=%(refname:short)",
         f"refs/tags/{prefix}*"
     ).splitlines()
+    candidates = []
     for tag in refs:
         if git(root, "cat-file", "-t", f"refs/tags/{tag}") != "tag":
             raise ValueError(f"{tag}: build baseline must be an annotated tag")
@@ -66,24 +67,33 @@ def tag_baseline(root: Path, component: str):
         except (TypeError, ValueError) as exc:
             raise ValueError(f"{tag}: invalid build baseline metadata") from exc
         source = metadata.get("source_commit")
+        run_id = metadata.get("run_id")
+        attempt = metadata.get("run_attempt")
         if (
             metadata.get("schema") != 1
             or metadata.get("component") != component
             or not isinstance(source, str)
             or not re.fullmatch(r"[0-9a-f]{40}", source)
+            or not isinstance(run_id, str)
+            or not run_id.isdigit()
+            or not isinstance(attempt, str)
+            or not attempt.isdigit()
             or git(root, "rev-parse", f"{tag}^{{commit}}") != source
         ):
             raise ValueError(f"{tag}: inconsistent build baseline metadata")
-        return {
-            "source_commit": source,
-            "run_id": str(metadata.get("run_id", "")),
-            "run_attempt": str(metadata.get("run_attempt", "")),
-            "artifact": metadata.get("artifact", COMPONENTS[component]["artifact"]),
-            "baseline": "tag",
-            "tag": tag,
-            "artifact_expired": None,
-        }
-    return None
+        candidates.append((int(run_id), int(attempt), tag, metadata))
+    if not candidates:
+        return None
+    _, _, tag, metadata = max(candidates, key=lambda row: (row[0], row[1]))
+    return {
+        "source_commit": metadata["source_commit"],
+        "run_id": str(metadata["run_id"]),
+        "run_attempt": str(metadata["run_attempt"]),
+        "artifact": metadata.get("artifact", COMPONENTS[component]["artifact"]),
+        "baseline": "tag",
+        "tag": tag,
+        "artifact_expired": None,
+    }
 
 def actions_baseline(repo: str, branch: str, workflow_file: str, current_run: str,
                      token: str, component: str):

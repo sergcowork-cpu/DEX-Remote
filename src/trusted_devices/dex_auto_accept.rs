@@ -21,7 +21,18 @@ struct Store {
 #[derive(Serialize, Deserialize)]
 struct Record {
     verifier: [u8; TOKEN_BYTES],
+    // Stable DEX device identity. Empty on pre-binding records; those require
+    // manual approval once before a UUID-bound credential is issued.
+    #[serde(default)]
+    device_uuid: String,
     info: DeviceInfo,
+}
+
+fn matches_device(record: &Record, verifier: &[u8; TOKEN_BYTES], device_uuid: &str) -> bool {
+    !device_uuid.is_empty()
+        && !record.device_uuid.is_empty()
+        && record.device_uuid == device_uuid
+        && utils::memcmp(&record.verifier, verifier)
 }
 
 pub struct Attempt {
@@ -29,6 +40,7 @@ pub struct Attempt {
     supports_v2: bool,
     trusted: bool,
     verifier: Option<[u8; TOKEN_BYTES]>,
+    device_uuid: String,
     enroll: bool,
 }
 
@@ -39,6 +51,7 @@ impl Attempt {
             supports_v2: false,
             trusted: false,
             verifier: None,
+            device_uuid: String::new(),
             enroll: false,
         }
     }
@@ -48,11 +61,14 @@ impl Attempt {
     }
 
     pub fn can_enroll(&self) -> bool {
-        self.supports_v2 && !self.trusted
+        self.supports_v2 && !self.trusted && !self.device_uuid.is_empty()
     }
 
     pub fn set_enroll(&mut self, enroll: bool) {
-        self.enroll = enroll && self.supports_v2 && !self.trusted;
+        self.enroll = enroll
+            && self.supports_v2
+            && !self.trusted
+            && !self.device_uuid.is_empty();
     }
 
     pub fn check(&self) -> ResultType<()> {
@@ -69,7 +85,7 @@ impl Attempt {
             || !store
                 .records
                 .iter()
-                .any(|record| utils::memcmp(&record.verifier, verifier))
+                .any(|record| matches_device(record, verifier, &self.device_uuid))
         {
             return Err(anyhow!(
                 "Always-allow permission was revoked; reconnect and authenticate again"
@@ -79,7 +95,7 @@ impl Attempt {
     }
 
     pub fn finish(self, info: DeviceInfo) -> ResultType<Vec<u8>> {
-        if !self.enroll || !self.supports_v2 {
+        if !self.enroll || !self.supports_v2 || self.device_uuid.is_empty() {
             return Ok(Vec::new());
         }
         let _lock = lock()?;
@@ -95,7 +111,11 @@ impl Attempt {
         store
             .records
             .retain(|record| !utils::memcmp(&record.verifier, &verifier));
-        store.records.push(Record { verifier, info });
+        store.records.push(Record {
+            verifier,
+            device_uuid: self.device_uuid,
+            info,
+        });
         if store.records.len() > MAX_DEVICES {
             let excess = store.records.len() - MAX_DEVICES;
             store.records.drain(0..excess);
@@ -105,7 +125,7 @@ impl Attempt {
     }
 }
 
-pub fn begin(token: &[u8], supports_v2: bool) -> ResultType<Attempt> {
+pub fn begin(token: &[u8], supports_v2: bool, device_uuid: &str) -> ResultType<Attempt> {
     let _lock = lock()?;
     let store = read_store()?;
     let verifier = if supports_v2 {
@@ -113,16 +133,16 @@ pub fn begin(token: &[u8], supports_v2: bool) -> ResultType<Attempt> {
     } else {
         None
     };
+    let device_uuid = device_uuid.to_owned();
     let trusted = verifier.is_some_and(|candidate| {
-        store.records.iter().any(|record| {
-            utils::memcmp(&record.verifier, &candidate)
-        })
+        store.records.iter().any(|record| matches_device(record, &candidate, &device_uuid))
     });
     Ok(Attempt {
         generation: store.generation,
         supports_v2,
         trusted,
         verifier,
+        device_uuid,
         enroll: false,
     })
 }
@@ -192,6 +212,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn trusted_tokens_are_bound_to_the_stable_device_uuid() {
+        let record = Record {
+            verifier: [7; TOKEN_BYTES],
+            device_uuid: "stable-uuid-a".into(),
+            info: DeviceInfo::default(),
+        };
+        assert!(matches_device(&record, &[7; TOKEN_BYTES], "stable-uuid-a"));
+        assert!(!matches_device(&record, &[7; TOKEN_BYTES], "stable-uuid-b"));
+        assert!(!matches_device(&record, &[7; TOKEN_BYTES], ""));
+        assert!(!matches_device(&record, &[8; TOKEN_BYTES], "stable-uuid-a"));
+    }
+
+    #[test]
+    fn legacy_trust_records_without_a_stable_uuid_require_manual_approval() {
+        let record = Record {
+            verifier: [7; TOKEN_BYTES],
+            device_uuid: String::new(),
+            info: DeviceInfo::default(),
+        };
+        assert!(!matches_device(&record, &[7; TOKEN_BYTES], "stable-uuid-a"));
+    }
+
+    #[test]
     fn disabled_attempt_cannot_become_trusted_or_enroll() {
         let mut attempt = Attempt::disabled();
         attempt.set_enroll(true);
@@ -207,6 +250,7 @@ mod tests {
             supports_v2: true,
             trusted: true,
             verifier: Some([2; TOKEN_BYTES]),
+            device_uuid: "device-uuid".into(),
             enroll: false,
         };
         attempt.set_enroll(true);

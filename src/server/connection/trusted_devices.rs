@@ -116,6 +116,7 @@ impl Connection<'_> {
         if !self.lr.trusted_device_v2_supported
             || !self.stream.is_secured()
             || crate::common::is_direct_ip_access(&self.lr.username)
+            || self.lr.my_legacy_id.is_empty()
         {
             self.lr.trusted_device_v2_token.clear();
             self.dex_auto_accept = None;
@@ -124,6 +125,7 @@ impl Connection<'_> {
         let attempt = crate::trusted_devices::dex_auto_accept::begin(
             &self.lr.trusted_device_v2_token,
             true,
+            &self.lr.my_legacy_id,
         )?;
         let trusted = attempt.is_trusted();
         self.dex_auto_accept = Some(attempt);

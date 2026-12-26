@@ -103,7 +103,7 @@ DEX REMOTE — PROJECT_LOG
 - Изучен STAB/DMS workflow run 51839823499 и его versioning.py: эталон сравнивает продуктовые входы с commit последней успешной версии, не использует HEAD~1; при отсутствии изменений отмечает UNCHANGED и не создаёт новый release/tag. Изменения компонент учитываются независимо.
 - DEX workflow переведён с push.paths на запуск для каждого push в рабочую ветку; дешёвый планировщик определяет, какие продуктовые компоненты действительно изменились. Это исключает пропуск файлов, влияющих на сборку, из-за неполного paths-фильтра.
 - Добавлен ci/dex_build_plan.py: baseline по аннотированным тегам с JSON metadata; начальная миграция ищет последнюю успешную Actions-сборку с нужным артефактом; diff выполняется по явным product-input paths; при недоступном baseline планировщик выбирает сборку (fail-safe).
-- Компоненты: server (dex-server/** и dex-release.yml) и Windows client (src/flutter/libs/res, Cargo/build manifests, workflow/bridge/actions/patches и README-WINDOWS.txt). README.md, ROADMAP, PROJECT_LOG и CI planner не запускают продуктовую сборку.
+- Компоненты: server (dex-server/**) и Windows client (src/flutter/libs/res, Cargo/build manifests, workflow/bridge/actions/patches и README-WINDOWS.txt). README.md, ROADMAP, PROJECT_LOG и CI planner не запускают продуктовую сборку.
 - Jobs server tests/server binary/package-server и reusable Windows workflow запускаются только при изменениях соответствующего компонента. Изменения сервера не пересобирают Windows, и наоборот.
 - После успешной сборки компонент получает аннотированный тег dex-server-build-RUN-ATTEMPT или dex-windows-build-RUN-ATTEMPT с source commit и именем артефакта. Неуспешная/пропущенная сборка не двигает baseline.
 - Для workflow_dispatch добавлен force_rebuild=true, позволяющий намеренно пересобрать оба компонента без изменений исходников.
@@ -113,5 +113,5 @@ DEX REMOTE — PROJECT_LOG
 
 26.12.2026 — исправление теста и baseline selection
 - Первый CI-прогон 51940604900 обнаружил дефект в тесте: локальный Git создал baseline-теги в одну секунду, сортировка только по taggerdate выбирала старый тег. Планировщик исправлен: выбирает максимальные числовые run_id/run_attempt, валидирует metadata и target commit.
-- Изменения dex-release.yml (оркестрация CI) исключены из продуктовых входов; README-SERVER и остальное dex-server/** остаются входами серверного пакета. Для намеренной пересборки после изменения CI build recipe предусмотрен force_rebuild.
+- Изменения dex-release.yml (оркестрация CI) исключены из продуктовых входов; README-SERVER и остальное dex-server/** остаются входами серверного пакета. При изменении самого build recipe/workflow без изменения этих входов использовать force_rebuild=true. Для намеренной пересборки после изменения CI build recipe предусмотрен force_rebuild.
 - Сохранено fail-safe поведение: если baseline недоступен/история не является предком текущего HEAD, компонент собирается.

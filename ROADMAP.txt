@@ -60,3 +60,11 @@ DEX REMOTE — ROADMAP
 26.12.2026 — исправление Windows build
 [Код внесён] Commit e1d1ec1a83d1d926d4ff415e82e60a99a305e50d: заменён вызов log::warn! на super::log::warn! в дочернем модуле connection/trusted_devices.rs; родительский server module импортирует log из hbb_common.
 [CI queued] Run 51873336195 — ожидает выполнения. Windows клиент пока не готов к использованию до успешной Windows x64 сборки и runtime проверки.
+
+
+26.12.2026 — инструкции в сборочных артефактах
+[Код внесён] Commit a459b5ffae636cf5fdc6d0528c975ec738150ebf.
+- README-WINDOWS.txt добавлен в корень репозитория и копируется в dex-dist рядом с DEX_Remote.exe и SHA256SUMS.txt на этапе pack-windows-portable.
+- dex-server/README-SERVER.txt включён в каталог dex-server, который целиком упаковывается в DEX-Server-Ubuntu24.04-amd64.tar.gz.
+- Следующая сборка запускается изменением .github/workflows/dex-windows.yml; в workflow уже предусмотрен trigger по этому пути.
+- Проверка содержимого артефактов следующего CI run остаётся обязательной.

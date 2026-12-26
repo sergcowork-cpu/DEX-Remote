@@ -77,3 +77,13 @@ DEX REMOTE — PROJECT_LOG
 - Fix commit e1d1ec1a83d1d926d4ff415e82e60a99a305e50d: вызов заменён на `super::log::warn!`, доступный через родительский модуль connection.
 - Новый CI run 51873336195 создан, на момент записи queued; результат компиляции ещё не подтверждён.
 - Вывод: Windows клиент не готов к работе. Не распространять и не устанавливать как релизный артефакт до green Windows build и проверки запуска/подключения.
+
+
+26.12.2026 — инструкции для пользователей и администраторов
+- По запросу добавлены два отдельных русскоязычных TXT руководства.
+- README-WINDOWS.txt: portable-проверка SHA256, запуск, настройка ID/Relay/публичного ключа, PIN, подтверждение/доверие, параметры автозапуска/трея, обновление и диагностика.
+- README-SERVER.txt: требования Ubuntu 24.04 x86_64, проверка пакета, firewall, native systemd deployment, получение публичного ключа, привязка ключа к Windows build через GitHub Actions secret DEX_SERVER_PUBLIC_KEY, проверка служб, журналы, backup/update, SSH tunnel и ограничения безопасности.
+- Windows workflow копирует README-WINDOWS.txt в dex-dist, рядом с DEX_Remote.exe и SHA256SUMS.txt; он войдёт в тот же Windows artifact.
+- Server package job архивирует каталог dex-server целиком, поэтому dex-server/README-SERVER.txt включается в DEX-Server-Ubuntu24.04-amd64.tar.gz автоматически.
+- Commit a459b5ffae636cf5fdc6d0528c975ec738150ebf.
+- Следующий CI run запускается изменением .github/workflows/dex-windows.yml; после сборки необходимо проверить оба артефакта и наличие TXT внутри.

@@ -2,23 +2,55 @@ name: DEX unified test and build
 on:
   push:
     branches: [dex-remote-1.0]
-    paths:
-      - 'src/**'
-      - 'flutter/**'
-      - 'libs/**'
-      - 'res/**'
-      - 'dex-server/**'
-      - '.github/workflows/dex-release.yml'
-      - '.github/workflows/dex-windows.yml'
   workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: Rebuild server and Windows client even when product inputs are unchanged
+        type: boolean
+        default: false
+        required: false
 concurrency:
   group: dex-unified-${{ github.ref }}
   cancel-in-progress: true
 permissions:
-  contents: read
+  contents: write
   actions: read
 jobs:
+  plan-changes:
+    name: Detect product changes
+    runs-on: ubuntu-latest
+    outputs:
+      server_changed: ${{ steps.plan.outputs.server_changed }}
+      windows_changed: ${{ steps.plan.outputs.windows_changed }}
+      has_changes: ${{ steps.plan.outputs.has_changes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test build change planner
+        run: python ci/test_dex_build_plan.py
+      - name: Plan component builds
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild || 'false' }}
+        run: |
+          set -euo pipefail
+          python ci/dex_build_plan.py plan \
+            --root "$GITHUB_WORKSPACE" \
+            --repo "$GITHUB_REPOSITORY" \
+            --branch "$GITHUB_REF_NAME" \
+            --workflow-file ".github/workflows/dex-release.yml" \
+            --run-id "$GITHUB_RUN_ID" \
+            --force "$FORCE_REBUILD" \
+            --output "$RUNNER_TEMP/dex-build-plan.json"
   access-manager-tests:
+    needs: [plan-changes]
+    if: needs.plan-changes.outputs.server_changed == 'true'
     name: Access Manager compile and API tests
     runs-on: ubuntu-latest
     steps:
@@ -74,7 +106,8 @@ jobs:
           cat "$RUNNER_TEMP/dex.log"
   build-server:
     name: Build hbbs and hbbr on GitHub
-    needs: [access-manager-tests]
+    needs: [plan-changes, access-manager-tests]
+    if: needs.plan-changes.outputs.server_changed == 'true' && needs.access-manager-tests.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout pinned RustDesk server source
@@ -123,7 +156,8 @@ jobs:
           retention-days: 14
   package-server:
     name: Package Ubuntu 24.04 server bundle
-    needs: [access-manager-tests, build-server]
+    needs: [plan-changes, access-manager-tests, build-server]
+    if: needs.plan-changes.outputs.server_changed == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -178,23 +212,72 @@ jobs:
           retention-days: 14
   build-client:
     name: Build Windows portable client
-    needs: [access-manager-tests]
+    needs: [plan-changes]
+    if: needs.plan-changes.outputs.windows_changed == 'true'
     uses: ./.github/workflows/dex-windows.yml
   release-gate:
     name: Unified release gate
     if: always()
-    needs: [access-manager-tests, build-server, package-server, build-client]
+    needs: [plan-changes, access-manager-tests, build-server, package-server, build-client]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
     steps:
-      - name: Require every stage to pass
+      - name: Validate skipped jobs
         env:
+          PLAN: ${{ needs.plan-changes.result }}
+          SERVER_CHANGED: ${{ needs.plan-changes.outputs.server_changed }}
+          WINDOWS_CHANGED: ${{ needs.plan-changes.outputs.windows_changed }}
           TESTS: ${{ needs.access-manager-tests.result }}
           SERVER: ${{ needs.build-server.result }}
           PACKAGE: ${{ needs.package-server.result }}
           CLIENT: ${{ needs.build-client.result }}
         run: |
-          echo "tests=$TESTS server=$SERVER package=$PACKAGE client=$CLIENT"
-          test "$TESTS" = success
-          test "$SERVER" = success
-          test "$PACKAGE" = success
-          test "$CLIENT" = success
+          set -euo pipefail
+          test "$PLAN" = success
+          if [ "$SERVER_CHANGED" != true ]; then
+            test "$TESTS" = skipped
+            test "$SERVER" = skipped
+            test "$PACKAGE" = skipped
+          fi
+          if [ "$WINDOWS_CHANGED" != true ]; then
+            test "$CLIENT" = skipped
+          fi
+          echo "server_changed=$SERVER_CHANGED tests=$TESTS server=$SERVER package=$PACKAGE"
+          echo "windows_changed=$WINDOWS_CHANGED client=$CLIENT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Recreate build plan and publish successful baselines
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild || 'false' }}
+          SERVER_RESULT: ${{ needs.package-server.result }}
+          WINDOWS_RESULT: ${{ needs.build-client.result }}
+        run: |
+          set -euo pipefail
+          python ci/dex_build_plan.py plan \
+            --root "$GITHUB_WORKSPACE" \
+            --repo "$GITHUB_REPOSITORY" \
+            --branch "$GITHUB_REF_NAME" \
+            --workflow-file ".github/workflows/dex-release.yml" \
+            --run-id "$GITHUB_RUN_ID" \
+            --force "$FORCE_REBUILD" \
+            --output "$RUNNER_TEMP/dex-build-plan.json"
+          python ci/dex_build_plan.py publish \
+            --root "$GITHUB_WORKSPACE" \
+            --plan "$RUNNER_TEMP/dex-build-plan.json" \
+            --server-result "$SERVER_RESULT" \
+            --windows-result "$WINDOWS_RESULT" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT"
+      - name: Report no product changes
+        if: needs.plan-changes.outputs.has_changes == 'false'
+        run: |
+          echo "NO CHANGES: product inputs are unchanged; no server or Windows artifacts were rebuilt." >> "$GITHUB_STEP_SUMMARY"

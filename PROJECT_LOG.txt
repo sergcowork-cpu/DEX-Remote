@@ -95,3 +95,5 @@ DEX REMOTE — PROJECT_LOG
 - Docker-путь явно обозначен как экспериментальный: CI проверяет compose config, сборку образов и --help, но runtime deployment не подтверждён. Native systemd обозначен как рекомендуемый.
 
 - Дополнительная проверка README-SERVER v2.0: исправлен web-panel health check на GET (HEAD не реализован обработчиком) и добавлена остановка служб перед ручным резервным копированием SQLite при обновлении.
+
+- Дополнительно добавлена точная команда GitHub CLI `gh run download RUN_ID --repo sergcowork-cpu/DEX-Remote --name DEX-Server-Ubuntu24.04-amd64 --dir ./DEX-Server-artifact` для скачивания артефакта конкретного run; указано текущее 14-дневное хранение CI-артефактов.

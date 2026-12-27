@@ -64,6 +64,7 @@ jobs:
         run: |
           python -m py_compile dex-server/access_manager.py
           python -m py_compile dex-server/patch_server_access.py
+          python dex-server/test_relay_tickets.py
       - name: Run API smoke tests
         shell: bash
         run: |

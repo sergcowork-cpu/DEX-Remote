@@ -13,9 +13,64 @@ def init():
  CREATE TABLE IF NOT EXISTS keys(id INTEGER PRIMARY KEY,hash TEXT UNIQUE,hint TEXT,kind TEXT,created INTEGER,uses INTEGER DEFAULT 0,max_uses INTEGER DEFAULT 1,revoked INTEGER DEFAULT 0,comment TEXT);
  CREATE TABLE IF NOT EXISTS grants(computer_id TEXT PRIMARY KEY,registration INTEGER DEFAULT 0,relay INTEGER DEFAULT 0,source TEXT,updated INTEGER);
  CREATE TABLE IF NOT EXISTS key_grants(key_id INTEGER NOT NULL,computer_id TEXT NOT NULL,registration INTEGER NOT NULL,relay INTEGER NOT NULL,PRIMARY KEY(key_id,computer_id));
- CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at INTEGER,kind TEXT,computer_id TEXT,detail TEXT);""")
+ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at INTEGER,kind TEXT,computer_id TEXT,detail TEXT);
+ CREATE TABLE IF NOT EXISTS relay_tickets(
+  session_id TEXT PRIMARY KEY,initiator TEXT NOT NULL,target TEXT NOT NULL,
+  initiator_hash TEXT NOT NULL,target_hash TEXT NOT NULL,expires INTEGER NOT NULL,
+  initiator_used INTEGER NOT NULL DEFAULT 0,target_used INTEGER NOT NULL DEFAULT 0
+ );
+ CREATE INDEX IF NOT EXISTS relay_tickets_expiry ON relay_tickets(expires);""")
 def val(c,k):return c.execute("SELECT v FROM settings WHERE k=?",(k,)).fetchone()[0]
 def log(c,k,cid="",detail=""):c.execute("INSERT INTO events(at,kind,computer_id,detail) VALUES(?,?,?,?)",(int(time.time()),k,cid,detail))
+# Internal ticket primitives. Not yet connected to the public relay protocol.
+RELAY_TICKET_TTL=60
+MAX_RELAY_TICKETS=4096
+
+def relay_allowed(c,cid):
+ comp=c.execute("SELECT revoked FROM computers WHERE id=?",(cid,)).fetchone()
+ g=c.execute("SELECT relay,source FROM grants WHERE computer_id=?",(cid,)).fetchone()
+ required=val(c,"require_relay_key")=="1"
+ return bool((not comp or not comp["revoked"]) and (not required or (comp and g and g["relay"] and g["source"]!="open")))
+
+def ticket_id(value):
+ if not isinstance(value,str) or not value or len(value)>128 or not value.isascii() or any(ord(ch)<33 or ord(ch)>126 for ch in value):
+  raise ValueError("invalid ticket identifier")
+ return value
+
+def ticket_hash(token):
+ return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+def issue_relay_ticket(c,session_id,initiator,target,now=None):
+ session_id,initiator,target=map(ticket_id,(session_id,initiator,target))
+ now=int(time.time()) if now is None else now
+ if not relay_allowed(c,initiator):return 403,{"error":"relay denied"}
+ peer=c.execute("SELECT revoked FROM computers WHERE id=?",(target,)).fetchone()
+ if not peer or peer["revoked"]:return 403,{"error":"target unavailable"}
+ c.execute("DELETE FROM relay_tickets WHERE expires<=?",(now,))
+ if c.execute("SELECT 1 FROM relay_tickets WHERE session_id=?",(session_id,)).fetchone():
+  return 409,{"error":"session already issued"}
+ if c.execute("SELECT COUNT(*) FROM relay_tickets").fetchone()[0]>=MAX_RELAY_TICKETS:
+  return 503,{"error":"ticket capacity reached"}
+ first,second=secrets.token_urlsafe(32),secrets.token_urlsafe(32)
+ expires=now+RELAY_TICKET_TTL
+ c.execute("INSERT INTO relay_tickets(session_id,initiator,target,initiator_hash,target_hash,expires) VALUES(?,?,?,?,?,?)",(session_id,initiator,target,ticket_hash(first),ticket_hash(second),expires))
+ return 200,{"session_id":session_id,"initiator_ticket":first,"target_ticket":second,"expires":expires}
+
+def consume_relay_ticket(c,session_id,role,token,now=None):
+ session_id=ticket_id(session_id)
+ if role not in ("initiator","target"):raise ValueError("invalid ticket role")
+ if not isinstance(token,str) or len(token)!=43 or not token.isascii():return 403,{"allowed":False}
+ now=int(time.time()) if now is None else now
+ row=c.execute("SELECT * FROM relay_tickets WHERE session_id=?",(session_id,)).fetchone()
+ if not row or row["expires"]<=now or row[role+"_used"]:return 403,{"allowed":False}
+ if not secrets.compare_digest(row[role+"_hash"],ticket_hash(token)):return 403,{"allowed":False}
+ if not relay_allowed(c,row["initiator"]):return 403,{"allowed":False}
+ target=c.execute("SELECT revoked FROM computers WHERE id=?",(row["target"],)).fetchone()
+ if not target or target["revoked"]:return 403,{"allowed":False}
+ # role is strictly selected above; the enclosing BEGIN IMMEDIATE serializes both legs.
+ c.execute("UPDATE relay_tickets SET "+role+"_used=1 WHERE session_id=?",(session_id,))
+ return 200,{"allowed":True}
+
 PAGE="""<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>DEX Server</title><style>
 :root{color-scheme:light dark;--a:#43B4BD;--bg:#f3f6f7;--p:#fff;--fg:#17272a;--line:#dce5e6}@media(prefers-color-scheme:dark){:root{--bg:#151b1d;--p:#20292b;--fg:#e8f0f0;--line:#394648}}body{margin:0;background:var(--bg);color:var(--fg);font:14px system-ui}header,main{max-width:1050px;margin:auto;padding:18px}header{background:var(--p);border-bottom:1px solid var(--line)}.card{background:var(--p);border:1px solid var(--line);border-radius:12px;padding:18px;margin:14px 0}button{background:var(--a);border:0;border-radius:7px;padding:9px 13px;color:#102c30;font-weight:bold}input,select{padding:8px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px}label{display:block;margin:13px 0}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px;border-bottom:1px solid var(--line)}.muted{opacity:.7}.row{display:flex;gap:8px;flex-wrap:wrap}.scroll{overflow:auto}#msg{white-space:pre-wrap;color:var(--a)}</style>
 <header><b style='background:#43B4BD;padding:9px;border-radius:8px;color:#102c30'>DEX</b> <b>DEX Server — администрирование</b><span style=float:right>SSH only</span></header><main><div id=msg></div>
@@ -88,6 +143,12 @@ class H(BaseHTTPRequestHandler):
        c.execute("INSERT INTO grants(computer_id,registration,relay,source,updated) VALUES(?,1,1,'bulk-admin',?) ON CONFLICT(computer_id) DO UPDATE SET registration=1,relay=1,source='bulk-admin',updated=excluded.updated",(cid,int(time.time())));ok+=1
       log(c,"bulk_grant",detail="issued=%d skipped=%d"%(ok,skip));c.commit();self.out(200,{"issued":ok,"skipped":skip});return
     else:
+     if p=="/v1/relay-ticket/issue":
+      status,result=issue_relay_ticket(c,d["session_id"],d["initiator"],d["target"])
+      c.commit();self.out(status,result);return
+     if p=="/v1/relay-ticket/consume":
+      status,result=consume_relay_ticket(c,d["session_id"],d["role"],d["ticket"])
+      c.commit();self.out(status,result);return
      if p=="/v1/register":
       cid=str(d.get("id","")).strip()[:128];name=str(d.get("name","")).strip()[:128]
       if not cid:raise ValueError("id required")

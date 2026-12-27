@@ -128,3 +128,9 @@ DEX REMOTE — PROJECT_LOG
 - Добавлены unit tests на совпадающий UUID, другой UUID, пустой UUID, неверный токен и старые записи без UUID.
 - PIN, независимая 2FA, существующий формат сетевого протокола и сервер не менялись.
 - Требуется проверить Rust/Windows CI и реальный сценарий на двух ПК. VPS не затрагивался.
+
+
+27.12.2026 — SEC-02/03 combined
+[Implemented, pending CI] Internal SQLite Relay ticket issue/consume API: two distinct random credentials per session, 60-second expiry, single use per leg, policy and revocation checks, hashed storage and bounded outstanding tickets. Five unit tests added to CI.
+[Not integrated] hbbs/hbbr and Windows wire protocol still use existing Relay coordination. New ticket API is not yet a transport enforcement mechanism. Explicit and NAT-triggered relay negotiation require coordinated integration; do not enable key policies or deploy as a security-complete release.
+[Implemented, pending CI] DEX final authorization requires validated temporary PIN and clears prior authentication state on a new login. Existing IP/prefix limits and PIN rotation after 10 consecutive wrong attempts retained. Existing switch-sides compatibility needs testing. UUID binding remains a logical binding, not independent proof of device key possession.

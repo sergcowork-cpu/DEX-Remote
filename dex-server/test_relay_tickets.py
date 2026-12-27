@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Exercise the internal Relay ticket API logic against a temporary SQLite DB."""
+import tempfile
+import unittest
+from pathlib import Path
+import access_manager as am
+
+class TicketTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_db = am.DB
+        am.DB = str(Path(self.temp.name) / "test.sqlite3")
+        am.init()
+        self.c = am.db()
+        self.c.execute("INSERT INTO computers(id,name,first_seen,last_seen) VALUES('target','Target',1,1)")
+        self.c.execute("BEGIN IMMEDIATE") if not self.c.in_transaction else None
+
+    def tearDown(self):
+        self.c.close()
+        am.DB = self.old_db
+        self.temp.cleanup()
+
+    def issue(self, session="session"):
+        return am.issue_relay_ticket(self.c, session, "initiator", "target", now=100)
+
+    def test_two_distinct_single_use_legs(self):
+        status, ticket = self.issue()
+        self.assertEqual(status, 200)
+        self.assertNotEqual(ticket["initiator_ticket"], ticket["target_ticket"])
+        for role in ("initiator","target"):
+            args=("session",role,ticket[role+"_ticket"])
+            self.assertEqual(am.consume_relay_ticket(self.c,*args,now=101)[0],200)
+            self.assertEqual(am.consume_relay_ticket(self.c,*args,now=101)[0],403)
+        self.assertEqual(self.issue()[0],409)
+
+    def test_wrong_role_session_and_expiry(self):
+        _, ticket = self.issue()
+        token=ticket["initiator_ticket"]
+        self.assertEqual(am.consume_relay_ticket(self.c,"session","target",token,now=101)[0],403)
+        self.assertEqual(am.consume_relay_ticket(self.c,"other","initiator",token,now=101)[0],403)
+        self.assertEqual(am.consume_relay_ticket(self.c,"session","initiator",token,now=160)[0],403)
+
+    def test_target_revoked_after_issue(self):
+        _, ticket = self.issue()
+        self.c.execute("UPDATE computers SET revoked=1 WHERE id='target'")
+        self.assertEqual(am.consume_relay_ticket(self.c,"session","target",ticket["target_ticket"],now=101)[0],403)
+
+    def test_policy_denies_ungranted_initiator(self):
+        self.c.execute("UPDATE settings SET v='1' WHERE k='require_relay_key'")
+        self.assertEqual(self.issue()[0],403)
+
+    def test_only_hashes_are_stored(self):
+        _, ticket=self.issue()
+        row=self.c.execute("SELECT * FROM relay_tickets").fetchone()
+        self.assertNotIn(ticket["initiator_ticket"],tuple(row))
+        self.assertNotIn(ticket["target_ticket"],tuple(row))
+
+if __name__=="__main__":
+    unittest.main()

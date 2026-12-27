@@ -1958,6 +1958,14 @@ impl Connection<'_> {
         if self.authorized {
             return true;
         }
+        // Every new DEX authorization, including CM callbacks, needs a validated PIN.
+        if crate::is_dex_remote()
+            && self.conn_audit_primary_auth != ConnAuditPrimaryAuth::TemporaryPassword
+        {
+            self.send_login_error_before_close(crate::client::LOGIN_MSG_PASSWORD_WRONG)
+                .await;
+            return false;
+        }
         if self.require_2fa.is_some() && !self.is_recent_session(true) && !self.from_switch {
             self.require_2fa.as_ref().map(|totp| {
                 let bot = crate::auth_2fa::TelegramBot::get();
@@ -3096,6 +3104,12 @@ impl Connection<'_> {
             }
             self.awaiting_2fa = false;
             self.trusted_device = None;
+            if crate::is_dex_remote() {
+                // A new login attempt must not inherit PIN approval or trust from
+                // an earlier attempt on the same connection.
+                self.dex_auto_accept = None;
+                self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::None);
+            }
             if !self.authorized {
                 self.require_2fa = crate::auth_2fa::get_2fa(None);
             }

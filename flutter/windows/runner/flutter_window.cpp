@@ -13,6 +13,32 @@
 #include <flutter/standard_method_codec.h>
 
 #include <windows.h>
+#include <shellapi.h>
+#include "resource.h"
+
+namespace {
+constexpr UINT kDexTray = WM_APP + 84;
+
+NOTIFYICONDATAW TrayData(HWND hwnd) {
+  NOTIFYICONDATAW icon{};
+  icon.cbSize = sizeof(icon);
+  icon.hWnd = hwnd;
+  icon.uID = 1;
+  icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+  icon.uCallbackMessage = kDexTray;
+  icon.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+  wcscpy_s(icon.szTip, L"DEX Remote");
+  return icon;
+}
+
+void RestoreDex(HWND hwnd) {
+  auto icon = TrayData(hwnd);
+  Shell_NotifyIconW(NIM_DELETE, &icon);
+  RemovePropW(hwnd, L"DexInTray");
+  ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+  SetForegroundWindow(hwnd);
+}
+}  // namespace
 
 #include <optional>
 #include <memory>
@@ -110,7 +136,22 @@ bool FlutterWindow::OnCreate() {
     &flutter::StandardMethodCodec::GetInstance());
 
   channel.SetMethodCallHandler(
-    [](const flutter::MethodCall<>& call, std::unique_ptr<flutter::MethodResult<>> result) {
+    [this](const flutter::MethodCall<>& call, std::unique_ptr<flutter::MethodResult<>> result) {
+      if (call.method_name() == "dexHide") {
+        wchar_t value[2]{};
+        DWORD size = sizeof(value);
+        auto icon = TrayData(GetHandle());
+        const bool enabled = RegGetValueW(HKEY_CURRENT_USER, L"Software\\DEXRemote",
+            L"CloseToTray", RRF_RT_REG_SZ, nullptr, value, &size) == ERROR_SUCCESS &&
+            wcscmp(value, L"1") == 0;
+        const bool added = enabled && Shell_NotifyIconW(NIM_ADD, &icon);
+        if (added) {
+          SetPropW(GetHandle(), L"DexInTray", reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(1)));
+          ShowWindow(GetHandle(), SW_HIDE);
+        }
+        result->Success(flutter::EncodableValue(added));
+        return;
+      }
       if (call.method_name() == "bumpMouse") {
         auto arguments = call.arguments();
 
@@ -177,6 +218,39 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  static const UINT taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
+  if (taskbar_created && message == taskbar_created && GetPropW(hwnd, L"DexInTray")) {
+    RestoreDex(hwnd);
+    return 0;
+  }
+  if (message == kDexTray) {
+    if (lparam == WM_LBUTTONDBLCLK) RestoreDex(hwnd);
+    if (lparam == WM_RBUTTONUP) {
+      POINT point{};
+      GetCursorPos(&point);
+      HMENU menu = CreatePopupMenu();
+      if (!menu) return 0;
+      AppendMenuW(menu, MF_STRING, 1, L"\u041e\u0442\u043a\u0440\u044b\u0442\u044c DEX Remote");
+      AppendMenuW(menu, MF_STRING, 2, L"\u0412\u044b\u0445\u043e\u0434");
+      SetForegroundWindow(hwnd);
+      int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                                  point.x, point.y, 0, hwnd, nullptr);
+      DestroyMenu(menu);
+      if (choice == 1) RestoreDex(hwnd);
+      if (choice == 2) {
+        auto icon = TrayData(hwnd);
+        Shell_NotifyIconW(NIM_DELETE, &icon);
+        DestroyWindow(hwnd);
+        return 0;
+      }
+    }
+    return 0;
+  }
+  if (message == WM_DESTROY || (message == WM_SHOWWINDOW && wparam)) {
+    RemovePropW(hwnd, L"DexInTray");
+    auto icon = TrayData(hwnd);
+    Shell_NotifyIconW(NIM_DELETE, &icon);
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

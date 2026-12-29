@@ -1425,13 +1425,12 @@ pub fn main_update_id() -> bool {
     if !sessions::get_sessions().is_empty() {
         return false;
     }
-    let stable_id = config::Config::get_option("dex_stable_id");
-    if stable_id.is_empty() {
-        let current_id = config::Config::get_id();
-        config::Config::set_option("dex_stable_id".into(), current_id);
+    if let Ok(Some(id)) = crate::ipc::get_config("dex-rotate-id") {
+        config::Config::set_key_confirmed(false);
+        config::Config::set_id(&id);
+        return true;
     }
-    config::Config::update_id();
-    true
+    false
 }
 
 pub fn main_get_uuid() -> String {

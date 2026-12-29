@@ -8,7 +8,8 @@ Native-развёртывание: Ubuntu Server 24.04 LTS x86_64.
 GitHub → DEX-Remote → Actions → DEX unified test and build → выберите нужный успешный run.
 В разделе Artifacts скачайте DEX-Server-Ubuntu24.04-amd64.
 
-GitHub скачивает внешний ZIP. После распаковки ZIP внутри находятся:
+GitHub скачивает и автоматически распаковывает артефакт. Пропустите unzip и перейдите к проверке SHA256SUMS.txt.
+
 - DEX-Server-Ubuntu24.04-amd64.tar.gz — собственно серверный пакет;
 - SHA256SUMS.txt — контрольная сумма TAR.GZ.
 
@@ -48,7 +49,7 @@ Windows PowerShell на компьютере, где скачан внешний
 
 Linux на компьютере, где скачан внешний ZIP:
    mkdir -p "$HOME/DEX-Server-artifact"
-   unzip DEX-Server-Ubuntu24.04.zip -d "$HOME/DEX-Server-artifact"
+   unzip DEX-Server-Ubuntu24.04-amd64.zip -d "$HOME/DEX-Server-artifact"
    find "$HOME/DEX-Server-artifact" -maxdepth 3 -type f -print
    scp "$HOME/DEX-Server-artifact/DEX-Server-Ubuntu24.04-amd64.tar.gz" user@SERVER:/tmp/
    scp "$HOME/DEX-Server-artifact/SHA256SUMS.txt" user@SERVER:/tmp/
@@ -94,10 +95,11 @@ Linux на компьютере, где скачан внешний ZIP:
 
 Для UFW сначала разрешите SSH:
    sudo ufw allow OpenSSH
-   sudo ufw allow 21115/tcp
-   sudo ufw allow 21116/tcp
-   sudo ufw allow 21116/udp
-   sudo ufw allow 21117/tcp
+   : "${TEST_IP:?Set TEST_IP to a trusted test IP or VPN CIDR first}"
+   sudo ufw allow from "$TEST_IP" to any port 21115 proto tcp
+   sudo ufw allow from "$TEST_IP" to any port 21116 proto tcp
+   sudo ufw allow from "$TEST_IP" to any port 21116 proto udp
+   sudo ufw allow from "$TEST_IP" to any port 21117 proto tcp
    sudo ufw status verbose
 
 Только после проверки SSH-правила и если UFW ещё не включён:
@@ -173,7 +175,9 @@ GitHub → Repository → Settings → Secrets and variables → Actions.
    cd "$HOME/dex-remote-build/dex-server"
 
 Сделайте дополнительную резервную копию:
+   sudo systemctl stop dex-remote-hbbs dex-remote-hbbr dex-remote-access
    sudo tar -czf "/root/dex-remote-manual-backup-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" -C /opt/dex-remote bin data access_manager.py server.env
+   sudo systemctl start dex-remote-access dex-remote-hbbs dex-remote-hbbr
 
 Посмотрите автоматические резервные копии установщика:
    sudo ls -lt /opt/dex-remote/backups/
@@ -279,3 +283,10 @@ Docker-путь экспериментальный; не смешивайте к
 - Успешная сборка CI не означает полной функциональной или security-приёмки.
 - До завершения сетевых и security тестов учитывайте экспериментальный статус DEX Remote.
 - Перед обновлением production VPS сначала проверьте новую сборку на тестовом VPS.
+
+Native (Ubuntu 24.04), из каталога сборки
+   sudo bash native-ops.sh status
+   sudo bash native-ops.sh backup
+   sudo bash native-ops.sh verify /opt/dex-remote/backups/NAME.tar.gz
+Архив содержит закрытый ключ. Храните его и контрольную сумму в защищённом месте.
+Проверка суммы выявляет повреждение. Для восстановления используйте только собственный доверенный архив.

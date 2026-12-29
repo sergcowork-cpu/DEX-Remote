@@ -2,6 +2,9 @@ name: DEX Remote Windows x64 (experimental)
 on:
   workflow_dispatch:
   workflow_call:
+    secrets:
+      DEX_SERVER_PUBLIC_KEY:
+        required: false
 concurrency:
   group: dex-windows-${{ github.ref }}-${{ github.run_id }}
   cancel-in-progress: false
@@ -322,7 +325,7 @@ jobs:
           mkdir -p ./dex-dist
           cp ./target/release/rustdesk-portable-packer.exe ./dex-dist/DEX_Remote.exe
           cp ./README-WINDOWS.txt ./dex-dist/README-WINDOWS.txt
-          sha256sum ./dex-dist/DEX_Remote.exe > ./dex-dist/SHA256SUMS.txt
+          (cd dex-dist && test -s README-WINDOWS.txt && sha256sum DEX_Remote.exe > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
       - name: Upload experimental unsigned portable build
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:

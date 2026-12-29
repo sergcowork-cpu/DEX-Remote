@@ -13,7 +13,9 @@ class TicketTests(unittest.TestCase):
         am.init()
         self.c = am.db()
         self.c.execute("INSERT INTO computers(id,name,first_seen,last_seen) VALUES('target','Target',1,1)")
-        self.c.execute("BEGIN IMMEDIATE") if not self.c.in_transaction else None
+        self.c.execute("INSERT INTO computers(id,name,first_seen,last_seen) VALUES('initiator','Source',1,1)")
+        self.c.commit()
+        self.c.execute("BEGIN IMMEDIATE")
 
     def tearDown(self):
         self.c.close()
@@ -48,6 +50,33 @@ class TicketTests(unittest.TestCase):
     def test_policy_denies_ungranted_initiator(self):
         self.c.execute("UPDATE settings SET v='1' WHERE k='require_relay_key'")
         self.assertEqual(self.issue()[0],403)
+
+    def test_unknown_and_self(self):
+        for source in ("unknown", "target"):
+            self.assertEqual(am.issue_relay_ticket(self.c,"s",source,"target")[0],403)
+
+    def test_revoke_between_legs(self):
+        _, ticket = self.issue()
+        self.assertEqual(am.consume_relay_ticket(self.c,"session","target",ticket["target_ticket"],101)[0],200)
+        self.c.execute("UPDATE computers SET revoked=1 WHERE id='initiator'")
+        self.assertEqual(am.consume_relay_ticket(self.c,"session","initiator",ticket["initiator_ticket"],102)[0],403)
+
+    def test_capacity_recovers_at_expiry(self):
+        self.addCleanup(setattr, am, "MAX_RELAY_TICKETS", am.MAX_RELAY_TICKETS)
+        am.MAX_RELAY_TICKETS = 1
+        self.assertEqual(self.issue()[0],200)
+        self.assertEqual(self.issue("next")[0],503)
+        self.assertEqual(am.issue_relay_ticket(self.c,"next","initiator","target",160)[0],200)
+
+    def test_replay_after_reopen(self):
+        _, ticket = self.issue()
+        args = ("session", "initiator", ticket["initiator_ticket"])
+        self.assertEqual(am.consume_relay_ticket(self.c, *args, now=101)[0], 200)
+        self.c.commit()
+        self.c.close()
+        self.c = am.db()
+        self.c.execute("BEGIN IMMEDIATE")
+        self.assertEqual(am.consume_relay_ticket(self.c, *args, now=102)[0], 403)
 
     def test_only_hashes_are_stored(self):
         _, ticket=self.issue()

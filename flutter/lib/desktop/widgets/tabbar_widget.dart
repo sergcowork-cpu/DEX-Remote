@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show MethodChannel;
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
@@ -480,8 +481,13 @@ class _DesktopTabState extends State<DesktopTab>
 
     await _saveFrame(flush: true);
 
-    // DEX Portable exits rather than silently staying in the tray.
     if (isMainWindow && isWindows && bind.mainGetAppNameSync() == 'DEXRemote') {
+      const host = MethodChannel('org.rustdesk.rustdesk/host');
+      try {
+        if (await host.invokeMethod<bool>('dexHide') == true) return;
+      } catch (error) {
+        debugPrint('DEX tray unavailable: $error');
+      }
       await rustDeskWinManager.closeAllSubWindows();
       bind.mainOnMainWindowClose();
       exit(0);

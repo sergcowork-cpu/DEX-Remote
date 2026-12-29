@@ -172,6 +172,7 @@ jobs:
         run: chmod 0755 dex-server/server-bin/hbbs dex-server/server-bin/hbbr
       - name: Test native systemd installation
         run: |
+          bash -n dex-server/native-ops.sh
           bash -n dex-server/install-native.sh
           sudo bash dex-server/install-native.sh 127.0.0.1
           sudo systemctl is-active dex-remote-access dex-remote-hbbs dex-remote-hbbr
@@ -204,7 +205,8 @@ jobs:
           mkdir -p dist
           tar -czf dist/DEX-Server-Ubuntu24.04-amd64.tar.gz dex-server
           (cd dist && sha256sum DEX-Server-Ubuntu24.04-amd64.tar.gz > SHA256SUMS.txt)
-          tar -tzf dist/DEX-Server-Ubuntu24.04-amd64.tar.gz >/dev/null
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          tar -tzf dist/DEX-Server-Ubuntu24.04-amd64.tar.gz dex-server/README-SERVER.txt dex-server/native-ops.sh
       - uses: actions/upload-artifact@v4
         with:
           name: DEX-Server-Ubuntu24.04-amd64
@@ -216,6 +218,8 @@ jobs:
     needs: [plan-changes]
     if: needs.plan-changes.outputs.windows_changed == 'true'
     uses: ./.github/workflows/dex-windows.yml
+    secrets:
+      DEX_SERVER_PUBLIC_KEY: ${{ secrets.DEX_SERVER_PUBLIC_KEY }}
   release-gate:
     name: Unified release gate
     if: always()

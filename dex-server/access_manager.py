@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from contextlib import closing
 import hashlib,json,os,secrets,sqlite3,time,threading
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -6,7 +7,7 @@ DB=os.environ.get("DEX_DB","/opt/dex/data/access.sqlite3")
 def db():
  os.makedirs(os.path.dirname(DB),exist_ok=True); c=sqlite3.connect(DB,timeout=15); c.row_factory=sqlite3.Row; c.execute("PRAGMA journal_mode=WAL"); return c
 def init():
- with db() as c:c.executescript("""
+ with closing(db()) as c:c.executescript("""
  CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT NOT NULL);
  INSERT OR IGNORE INTO settings VALUES('require_registration_key','0'),('require_relay_key','0');
  CREATE TABLE IF NOT EXISTS computers(id TEXT PRIMARY KEY,name TEXT,first_seen INTEGER,last_seen INTEGER,revoked INTEGER DEFAULT 0);
@@ -30,7 +31,7 @@ def relay_allowed(c,cid):
  comp=c.execute("SELECT revoked FROM computers WHERE id=?",(cid,)).fetchone()
  g=c.execute("SELECT relay,source FROM grants WHERE computer_id=?",(cid,)).fetchone()
  required=val(c,"require_relay_key")=="1"
- return bool((not comp or not comp["revoked"]) and (not required or (comp and g and g["relay"] and g["source"]!="open")))
+ return bool((comp and not comp["revoked"]) and (not required or (comp and g and g["relay"] and g["source"]!="open")))
 
 def ticket_id(value):
  if not isinstance(value,str) or not value or len(value)>128 or not value.isascii() or any(ord(ch)<33 or ord(ch)>126 for ch in value):
@@ -43,7 +44,7 @@ def ticket_hash(token):
 def issue_relay_ticket(c,session_id,initiator,target,now=None):
  session_id,initiator,target=map(ticket_id,(session_id,initiator,target))
  now=int(time.time()) if now is None else now
- if not relay_allowed(c,initiator):return 403,{"error":"relay denied"}
+ if initiator==target or not relay_allowed(c,initiator):return 403,{"error":"relay denied"}
  peer=c.execute("SELECT revoked FROM computers WHERE id=?",(target,)).fetchone()
  if not peer or peer["revoked"]:return 403,{"error":"target unavailable"}
  c.execute("DELETE FROM relay_tickets WHERE expires<=?",(now,))
@@ -101,7 +102,7 @@ class H(BaseHTTPRequestHandler):
   p=urlparse(self.path).path
   if self.kind=="admin" and p=="/":
    b=PAGE.encode();self.send_response(200);self.send_header("Content-Type","text/html; charset=utf-8");self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b);return
-  with db() as c:
+  with closing(db()) as c, c:
    if self.kind=="admin" and p=="/admin/data":
     pcs=[dict(r) for r in c.execute("SELECT c.*,COALESCE(g.registration,0) registration,COALESCE(g.relay,0) relay FROM computers c LEFT JOIN grants g ON c.id=g.computer_id ORDER BY last_seen DESC")]
     ks=[dict(r) for r in c.execute("SELECT id,hint,kind,uses,max_uses,revoked FROM keys ORDER BY id DESC")]
@@ -114,7 +115,7 @@ class H(BaseHTTPRequestHandler):
   except Exception:self.out(400,{"error":"invalid json"});return
   p=urlparse(self.path).path
   try:
-   with db() as c:
+   with closing(db()) as c, c:
     c.execute("BEGIN IMMEDIATE")
     if self.kind=="admin":
      if p=="/admin/policy":

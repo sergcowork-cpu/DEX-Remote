@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+umask 022
 cd "$(dirname "$0")"
 base=/opt/dex-remote
 user=dex-remote
@@ -25,11 +26,11 @@ install -d -m 700 -o "$user" -g "$user" "$base/data"
 install -d -m 700 "$base/backups"
 if [[ -f "$base/bin/hbbs" ]]; then
   systemctl stop dex-remote-hbbs dex-remote-hbbr dex-remote-access
-  tar -czf "$base/backups/pre-update-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" -C "$base" bin data access_manager.py server.env
+  (umask 077; tar -czf "$base/backups/pre-update-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" -C "$base" bin data access_manager.py server.env)
 fi
 install -m 755 server-bin/hbbs server-bin/hbbr "$base/bin/"
 install -m 644 access_manager.py "$base/"
-printf 'DEX_SERVER_HOST=%s\n' "$host" > "$base/server.env"
+[[ -f "$base/server.env" ]] || printf 'DEX_SERVER_HOST=%s\n' "$host" > "$base/server.env"
 chmod 600 "$base/server.env"
 for service in access hbbs hbbr; do
   case "$service" in

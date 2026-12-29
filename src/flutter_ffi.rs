@@ -2290,13 +2290,34 @@ pub fn cm_send_chat(conn_id: i32, msg: String) {
     crate::ui_cm_interface::send_chat(conn_id, msg);
 }
 
-pub fn cm_login_res(conn_id: i32, res: bool, trust_this_device: bool) {
+pub fn cm_login_res(conn_id: i32, res: bool, trust_this_device: bool, allow_uac: bool) {
     #[cfg(not(any(target_os = "ios")))]
     if res {
-        crate::ui_cm_interface::authorize(conn_id, trust_this_device);
+        crate::ui_cm_interface::authorize(conn_id, trust_this_device, allow_uac);
     } else {
         crate::ui_cm_interface::close(conn_id);
     }
+}
+
+pub fn main_list_dex_uac() -> hbb_common::anyhow::Result<String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    return Ok("{}".into());
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    hbb_common::tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(crate::ipc::trusted_devices(authority::Request::ListDexUac))
+}
+
+pub fn main_revoke_dex_uac(id: String) -> hbb_common::anyhow::Result<()> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    return Ok(());
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    hbb_common::tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(crate::ipc::trusted_devices(authority::Request::RevokeDexUac(id)))
+        .map(|_| ())
 }
 
 pub fn main_clear_dex_trusted_devices() -> hbb_common::anyhow::Result<()> {

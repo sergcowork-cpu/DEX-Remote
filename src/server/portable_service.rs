@@ -1387,11 +1387,18 @@ pub mod client {
                                                             }
                                                             Pong => {
                                                                 nack = 0;
-                                                                *RUNNING.lock().unwrap() = true;
-                                                                *STARTING.lock().unwrap() = false;
+                                                                let activate = || {
+                                                                    *RUNNING.lock().unwrap() = true;
+                                                                    *STARTING.lock().unwrap() = false;
+                                                                };
+                                                                if !crate::is_dex_remote() {
+                                                                    activate();
+                                                                } else if !crate::server::connection::dex_uac::activate_helper(activate) {
+                                                                    break;
+                                                                }
                                                             },
                                                             ConnCount(None) => {
-                                                                if !quick_support {
+                                                                if !quick_support || crate::is_dex_remote() {
                                                                     let remote_count = crate::server::AUTHED_CONNS
                                                                         .lock()
                                                                         .unwrap()
@@ -1558,6 +1565,11 @@ pub mod client {
         } else {
             crate::input_service::handle_key_(evt);
         }
+    }
+
+    pub(crate) fn busy() -> bool {
+        let starting = *STARTING.lock().unwrap();
+        starting || running()
     }
 
     pub fn running() -> bool {

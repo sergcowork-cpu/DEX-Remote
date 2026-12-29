@@ -78,6 +78,8 @@ pub type Sender = mpsc::UnboundedSender<(Instant, Arc<Message>)>;
 #[cfg(target_os = "linux")]
 mod linux_terminal;
 mod trusted_devices;
+#[cfg(windows)]
+pub(super) mod dex_uac;
 
 const FAILURE_IDX_ID_WHITELIST: usize = 2;
 // How long a rejection counts, so also how long a blocked address stays blocked. Longer
@@ -403,6 +405,9 @@ pub struct Connection<'a> {
     awaiting_2fa: bool,
     trusted_device: Option<crate::trusted_devices::host::Attempt>,
     dex_auto_accept: Option<crate::trusted_devices::dex_auto_accept::Attempt>,
+    dex_uac: bool,
+    #[cfg(windows)]
+    dex_desktop: Option<dex_uac::Session>,
     keyboard: bool,
     clipboard: bool,
     audio: bool,
@@ -631,6 +636,9 @@ impl Connection<'_> {
             awaiting_2fa: false,
             trusted_device: None,
             dex_auto_accept: None,
+            dex_uac: false,
+            #[cfg(windows)]
+            dex_desktop: None,
             // Defer display enumeration until login succeeds. Monitor login replaces this
             // with the primary index returned with the refreshed display snapshot.
             display_idx: 0,
@@ -814,10 +822,16 @@ impl Connection<'_> {
                 }
                 Some(data) = rx_from_cm.recv() => {
                     match data {
-                        ipc::Data::Authorize { trust_this_device } => {
+                        ipc::Data::Authorize { trust_this_device, allow_uac } => {
                             if crate::is_dex_remote() {
+                                if conn.authorized || conn.awaiting_2fa ||
+                                    conn.conn_audit_primary_auth != ConnAuditPrimaryAuth::TemporaryPassword {
+                                    continue;
+                                }
+                                conn.dex_uac = cfg!(windows) && conn.is_remote() && allow_uac;
                                 if let Some(attempt) = conn.dex_auto_accept.as_mut() {
                                     attempt.set_enroll(trust_this_device);
+                                    attempt.set_uac(conn.dex_uac);
                                 }
                             } else {
                                 conn.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::Click);
@@ -1046,6 +1060,10 @@ impl Connection<'_> {
                         }
                         #[cfg(windows)]
                         ipc::Data::DataPortableService(ipc::DataPortableService::RequestStart) => {
+                            if crate::is_dex_remote() {
+                                // DEX starts the helper only after final authorization.
+                                continue;
+                            }
                             if let Err(e) = portable_client::start_portable_service(portable_client::StartPara::Direct) {
                                 log::error!("Failed to start portable service from cm: {:?}", e);
                             }
@@ -2018,6 +2036,21 @@ impl Connection<'_> {
             return false;
         }
         self.lr.trusted_device_v2_token.clear();
+        #[cfg(windows)]
+        if crate::is_dex_remote() && self.is_remote() {
+            if let Some(grant) = self.dex_auto_accept.as_ref().filter(|a| a.is_trusted()) {
+                self.dex_uac = grant.trusted_uac();
+            }
+            let requested = self.dex_uac && self.keyboard;
+            let Some(desktop) = dex_uac::Session::acquire(requested, || {
+                portable_client::busy() || crate::platform::is_elevated(None).unwrap_or(true)
+            }) else {
+                self.send_login_error_before_close("DEX Remote: дождитесь завершения сеанса UAC").await;
+                return false;
+            };
+            self.dex_uac = desktop.can_start();
+            self.dex_desktop = Some(desktop);
+        }
         self.authorized = true;
         self.unauthorized_id = None;
         // One-time means gone once it has let a peer in, not once that peer
@@ -2338,10 +2371,23 @@ impl Connection<'_> {
             {
             return false;
         }
+        #[cfg(windows)]
+        let request_uac = self.dex_uac && self.is_remote() && res.has_peer_info();
         let mut msg_out = Message::new();
         msg_out.set_login_response(res);
         self.send(msg_out).await;
         self.update_scoped_login_options().await;
+        #[cfg(windows)]
+        if request_uac && !crate::platform::is_installed() && !portable_client::busy() {
+            // Refusing the Windows prompt leaves this authenticated session active.
+            if let Err(error) = portable_client::start_portable_service(portable_client::StartPara::Direct) {
+                log::info!("DEX UAC was not started: {}", error);
+            }
+        }
+        #[cfg(windows)]
+        if let Some(desktop) = self.dex_desktop.as_mut() {
+            desktop.started();
+        }
         if let Some((dir, show_hidden)) = self.file_transfer.clone() {
             self.keyboard = false;
             let is_existing_dir = !dir.is_empty() && std::path::Path::new(&dir).is_dir();
@@ -3108,6 +3154,9 @@ impl Connection<'_> {
                 // A new login attempt must not inherit PIN approval or trust from
                 // an earlier attempt on the same connection.
                 self.dex_auto_accept = None;
+                if !self.authorized {
+                    self.dex_uac = false;
+                }
                 self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::None);
             }
             if !self.authorized {
@@ -4965,7 +5014,8 @@ impl Connection<'_> {
     #[cfg(windows)]
     async fn handle_elevation_request(&mut self, para: portable_client::StartPara) {
         let mut err;
-        if !self.keyboard {
+        if !self.keyboard || crate::is_dex_remote() {
+            // DEX never accepts operator-supplied elevation requests or credentials.
             err = "No permission".to_string();
         } else {
             err = "No need to elevate".to_string();
@@ -6052,7 +6102,7 @@ impl Connection<'_> {
             return;
         }
         let running = portable_client::running();
-        let show_elevation = !running;
+        let show_elevation = !crate::is_dex_remote() && !running;
         self.send_to_cm(ipc::Data::DataPortableService(
             ipc::DataPortableService::CmShowElevation(show_elevation),
         ));

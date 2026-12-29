@@ -382,7 +382,11 @@ pub enum Data {
     ClickTime(i64),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     MouseMoveTime(i64),
-    Authorize { trust_this_device: bool },
+    Authorize {
+        trust_this_device: bool,
+        #[serde(default)]
+        allow_uac: bool,
+    },
     Close,
     #[cfg(windows)]
     SAS,
@@ -2016,7 +2020,7 @@ pub fn get_unlock_pin() -> String {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub async fn trusted_devices(request: authority::Request) -> ResultType<String> {
     const TIMEOUT_MS: u64 = 1000;
-    let list = matches!(request, authority::Request::List);
+    let list = matches!(request, authority::Request::List | authority::Request::ListDexUac);
     let mut connection = connect(TIMEOUT_MS, "").await?;
     connection
         .send(&Data::TrustedDeviceManagement(Box::new(request)))

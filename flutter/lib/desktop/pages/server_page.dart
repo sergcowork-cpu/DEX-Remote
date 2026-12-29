@@ -377,7 +377,7 @@ Widget buildConnectionCard(Client client) {
         Expanded(
           child: Align(
             alignment: Alignment.bottomCenter,
-            child: _CmControlPanel(client: client),
+            child: _CmControlPanel(key: ValueKey(client.id), client: client),
           ),
         )
       ],
@@ -877,6 +877,7 @@ class _CmControlPanel extends StatefulWidget {
 class _CmControlPanelState extends State<_CmControlPanel> {
   Client get client => widget.client;
   bool _alwaysAllowThisDevice = false;
+  bool _allowUac = false;
 
   @override
   Widget build(BuildContext context) {
@@ -890,7 +891,7 @@ class _CmControlPanelState extends State<_CmControlPanel> {
   buildAuthorized(BuildContext context) {
     final bool canElevate = bind.cmCanElevate();
     final model = Provider.of<ServerModel>(context);
-    final showElevation = canElevate &&
+    final showElevation = bind.mainGetAppNameSync() != 'DEXRemote' && canElevate &&
         model.showElevation &&
         client.type_() == ClientType.remote;
     return Column(
@@ -1087,7 +1088,8 @@ class _CmControlPanelState extends State<_CmControlPanel> {
                 key: kOptionHideElevateButtonInAcceptWindow) !=
             'Y';
     final showAccept = dex || model.approveMode != 'password';
-    return Column(
+    final panel = Column(
+      mainAxisSize: MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
         if (dex &&
@@ -1110,6 +1112,25 @@ class _CmControlPanelState extends State<_CmControlPanel> {
                   child: Text(
                     translate('Always allow this device'),
                     style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (dex && isWindows && client.type_() == ClientType.remote)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6.0),
+            child: Row(
+              children: [
+                Checkbox(
+                  value: _allowUac,
+                  visualDensity: VisualDensity.compact,
+                  onChanged: (value) => setState(() => _allowUac = value ?? false),
+                ),
+                const Expanded(
+                  child: Text(
+                    'Разрешить управление с правами администратора (UAC)',
+                    style: TextStyle(fontSize: 12),
                   ),
                 ),
               ],
@@ -1165,6 +1186,7 @@ class _CmControlPanelState extends State<_CmControlPanel> {
         ),
       ],
     ).marginOnly(bottom: buttonBottomMargin);
+    return dex ? SingleChildScrollView(child: panel) : panel;
   }
 
   Widget buildButton(BuildContext context,
@@ -1238,6 +1260,7 @@ class _CmControlPanelState extends State<_CmControlPanel> {
       client,
       true,
       trustThisDevice: _alwaysAllowThisDevice,
+      allowUac: _allowUac,
     );
   }
 

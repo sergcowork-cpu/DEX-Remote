@@ -135,7 +135,7 @@ impl SciterConnectionManager {
     }
 
     fn authorize(&self, id: i32) {
-        crate::ui_cm_interface::authorize(id);
+        crate::ui_cm_interface::authorize(id, false, false);
     }
 
     fn send_msg(&self, id: i32, text: String) {

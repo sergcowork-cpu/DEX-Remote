@@ -18,6 +18,8 @@ pub enum Request {
     List,
     Clear,
     ClearDexAutoAccept,
+    ListDexUac,
+    RevokeDexUac(String),
     Remove(Vec<[u8; TOKEN_BYTES]>),
     Renew(Vec<[u8; TOKEN_BYTES]>),
 }
@@ -54,6 +56,8 @@ pub fn handle(request: Request) -> ResultType<Response> {
     match request {
         Request::Clear => super::clear()?,
         Request::ClearDexAutoAccept => super::dex_auto_accept::clear()?,
+        Request::ListDexUac => return super::dex_auto_accept::uac_devices().map(Response::Devices),
+        Request::RevokeDexUac(id) => super::dex_auto_accept::revoke_uac(&id)?,
         Request::List => return super::devices().map(Response::Devices),
         Request::Remove(record_ids) => super::remove(&record_ids)?,
         Request::Renew(record_ids) => super::renew(&record_ids)?,

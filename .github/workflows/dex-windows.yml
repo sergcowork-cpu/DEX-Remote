@@ -264,6 +264,13 @@ jobs:
         shell: bash
         run: echo "SODIUM_LIB_DIR=$VCPKG_ROOT/installed/${{ matrix.job.vcpkg-triplet }}/lib" >> "$GITHUB_ENV"
 
+      - name: Test DEX desktop UAC isolation
+        shell: pwsh
+        run: |
+          rustc --edition 2021 --test src/server/connection/dex_uac.rs -o "$env:RUNNER_TEMP/dex-uac-tests.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/dex-uac-tests.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Windows portable payload
         shell: pwsh
         env:

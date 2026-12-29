@@ -25,6 +25,8 @@ struct Record {
     // manual approval once before a UUID-bound credential is issued.
     #[serde(default)]
     device_uuid: String,
+    #[serde(default)]
+    allow_uac: bool,
     info: DeviceInfo,
 }
 
@@ -42,6 +44,7 @@ pub struct Attempt {
     verifier: Option<[u8; TOKEN_BYTES]>,
     device_uuid: String,
     enroll: bool,
+    allow_uac: bool,
 }
 
 impl Attempt {
@@ -53,6 +56,7 @@ impl Attempt {
             verifier: None,
             device_uuid: String::new(),
             enroll: false,
+            allow_uac: false,
         }
     }
 
@@ -71,7 +75,17 @@ impl Attempt {
             && !self.device_uuid.is_empty();
     }
 
-    pub fn check(&self) -> ResultType<()> {
+    pub fn set_uac(&mut self, allowed: bool) {
+        if !self.trusted {
+            self.allow_uac = self.enroll && allowed;
+        }
+    }
+
+    pub fn trusted_uac(&self) -> bool {
+        self.trusted && self.allow_uac
+    }
+
+    pub fn check(&mut self) -> ResultType<()> {
         if !self.trusted {
             return Ok(());
         }
@@ -81,12 +95,11 @@ impl Attempt {
             .verifier
             .as_ref()
             .ok_or_else(|| anyhow!("Trusted-device verifier is unavailable"))?;
-        if !utils::memcmp(&store.generation, &self.generation)
-            || !store
-                .records
-                .iter()
-                .any(|record| matches_device(record, verifier, &self.device_uuid))
-        {
+        let record = store.records.iter().find(|record| {
+            matches_device(record, verifier, &self.device_uuid)
+        });
+        self.allow_uac = record.is_some_and(|grant| grant.allow_uac);
+        if !utils::memcmp(&store.generation, &self.generation) || record.is_none() {
             return Err(anyhow!(
                 "Always-allow permission was revoked; reconnect and authenticate again"
             ));
@@ -114,6 +127,7 @@ impl Attempt {
         store.records.push(Record {
             verifier,
             device_uuid: self.device_uuid,
+            allow_uac: self.allow_uac,
             info,
         });
         if store.records.len() > MAX_DEVICES {
@@ -144,7 +158,35 @@ pub fn begin(token: &[u8], supports_v2: bool, device_uuid: &str) -> ResultType<A
         verifier,
         device_uuid,
         enroll: false,
+        allow_uac: false,
     })
+}
+
+fn management_id(record: &Record) -> String {
+    crate::common::encode64(super::sha256::hash(record.device_uuid.as_bytes()).0)
+}
+
+pub fn uac_devices() -> ResultType<String> {
+    let _lock = lock()?;
+    let store = read_store()?;
+    let mut devices = std::collections::BTreeMap::new();
+    for record in store.records.iter().filter(|record| record.allow_uac) {
+        devices.insert(management_id(record), serde_json::json!({
+            "name": record.info.name, "id": record.info.id
+        }));
+    }
+    Ok(serde_json::to_string(&devices)?)
+}
+
+pub fn revoke_uac(id: &str) -> ResultType<()> {
+    let _lock = lock()?;
+    let mut store = read_store()?;
+    for record in &mut store.records {
+        if record.allow_uac && management_id(record) == id {
+            record.allow_uac = false;
+        }
+    }
+    write_store(&store)
 }
 
 pub fn clear() -> ResultType<()> {
@@ -200,9 +242,6 @@ fn write_store(store: &Store) -> ResultType<()> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
     }
-    if path.exists() {
-        std::fs::remove_file(&path)?;
-    }
     std::fs::rename(&temporary, &path)?;
     Ok(())
 }
@@ -212,11 +251,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn old_grants_preserve_trust_without_uac() {
+        let legacy = serde_json::json!({
+            "verifier": vec![7u8; TOKEN_BYTES],
+            "device_uuid": "existing",
+            "info": DeviceInfo::default(),
+        });
+        let record: Record = serde_json::from_value(legacy).unwrap();
+        assert!(matches_device(&record, &[7; TOKEN_BYTES], "existing"));
+        assert!(!record.allow_uac);
+    }
+
+    #[test]
+    fn uac_is_persisted_only_with_explicit_enrollment() {
+        for trust in [false, true] {
+            for allow in [false, true] {
+                let mut attempt = Attempt::disabled();
+                attempt.supports_v2 = true;
+                attempt.device_uuid = "controller".into();
+                attempt.set_enroll(trust);
+                attempt.set_uac(allow);
+                assert_eq!(attempt.allow_uac, trust && allow);
+            }
+        }
+    }
+
+    #[test]
     fn trusted_tokens_are_bound_to_the_stable_device_uuid() {
         let record = Record {
             verifier: [7; TOKEN_BYTES],
             device_uuid: "stable-uuid-a".into(),
             info: DeviceInfo::default(),
+            allow_uac: false,
         };
         assert!(matches_device(&record, &[7; TOKEN_BYTES], "stable-uuid-a"));
         assert!(!matches_device(&record, &[7; TOKEN_BYTES], "stable-uuid-b"));
@@ -230,6 +296,7 @@ mod tests {
             verifier: [7; TOKEN_BYTES],
             device_uuid: String::new(),
             info: DeviceInfo::default(),
+            allow_uac: false,
         };
         assert!(!matches_device(&record, &[7; TOKEN_BYTES], "stable-uuid-a"));
     }
@@ -252,6 +319,7 @@ mod tests {
             verifier: Some([2; TOKEN_BYTES]),
             device_uuid: "device-uuid".into(),
             enroll: false,
+            allow_uac: false,
         };
         attempt.set_enroll(true);
         assert!(attempt.is_trusted());

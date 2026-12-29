@@ -562,7 +562,7 @@ class _ConnectionPageState extends State<ConnectionPage>
                 const SizedBox(height: 10),
                 Text('Каждый новый сеанс требует подтверждения. Прямой IP — только доверенная LAN или защищённая VPN.', style: TextStyle(fontSize: 12, color: MyTheme.dexInfo(context))),
                 const SizedBox(height: 6),
-                Text('DEX Remote 1.1 • На базе RustDesk', style: TextStyle(fontSize: 11, color: MyTheme.dexNeutral(context))),
+                Text('DEX Remote 1.2 • На базе RustDesk', style: TextStyle(fontSize: 11, color: MyTheme.dexNeutral(context))),
               ],
             ),
           )),

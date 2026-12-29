@@ -367,10 +367,10 @@ pub fn get_click_time() -> i64 {
 
 #[inline]
 #[cfg(not(any(target_os = "ios")))]
-pub fn authorize(id: i32, trust_this_device: bool) {
+pub fn authorize(id: i32, trust_this_device: bool, allow_uac: bool) {
     if let Some(client) = CLIENTS.write().unwrap().get_mut(&id) {
         client.authorized = true;
-        allow_err!(client.tx.send(Data::Authorize { trust_this_device }));
+        allow_err!(client.tx.send(Data::Authorize { trust_this_device, allow_uac }));
     };
 }
 

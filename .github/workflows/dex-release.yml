@@ -217,7 +217,7 @@ jobs:
           {
             echo "DEX_REMOTE_COMMIT=$GITHUB_SHA"
             echo "RUSTDESK_SERVER_COMMIT=691a45e851f68fd7144d5936990a7f7eab9278b4"
-            echo "DEX_VERSION=1.0-rc2"
+            echo "DEX_VERSION=1.2"
             echo "TARGET=linux/amd64"
             echo "BUILT_BY=GitHub Actions"
             echo "DEX_ACCESS_POLICY=experimental; keep key policies disabled"

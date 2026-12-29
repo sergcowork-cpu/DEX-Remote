@@ -1470,7 +1470,8 @@ class RustdeskImpl {
   }
 
   Future<void> cmLoginRes(
-      {required int connId, required bool res, dynamic hint}) {
+      {required int connId, required bool res, required bool trustThisDevice,
+      required bool allowUac, dynamic hint}) {
     throw UnimplementedError("cmLoginRes");
   }
 

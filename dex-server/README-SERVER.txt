@@ -1,5 +1,5 @@
 DEX REMOTE — ИНСТРУКЦИЯ ПО УСТАНОВКЕ СЕРВЕРА
-DEX Remote 1.0 rc2 | Тестовый контур
+DEX Remote 1.2 | Тестовый контур
 Пакет: DEX-Server-Ubuntu24.04-amd64
 Native-развёртывание: Ubuntu Server 24.04 LTS x86_64.
 

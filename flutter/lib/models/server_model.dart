@@ -727,12 +727,14 @@ class ServerModel with ChangeNotifier {
     Client client,
     bool res, {
     bool trustThisDevice = false,
+    bool allowUac = false,
   }) async {
     if (res) {
       bind.cmLoginRes(
         connId: client.id,
         res: res,
         trustThisDevice: trustThisDevice,
+        allowUac: allowUac,
       );
       if (!client.isFileTransfer && !client.isTerminal) {
         parent.target?.invokeMethod("start_capture");
@@ -741,7 +743,7 @@ class ServerModel with ChangeNotifier {
       client.authorized = true;
       notifyListeners();
     } else {
-      bind.cmLoginRes(connId: client.id, res: res, trustThisDevice: false);
+      bind.cmLoginRes(connId: client.id, res: res, trustThisDevice: false, allowUac: false);
       parent.target?.invokeMethod("cancel_notification", client.id);
       final index = _clients.indexOf(client);
       tabController.remove(index);

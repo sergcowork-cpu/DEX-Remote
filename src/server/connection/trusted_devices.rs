@@ -62,7 +62,7 @@ impl Connection<'_> {
         }
         let dex_auto_accept_error = self
             .dex_auto_accept
-            .as_ref()
+            .as_mut()
             .and_then(|attempt| attempt.check().err());
         if let Some(error) = dex_auto_accept_error {
             self.dex_auto_accept = None;

@@ -730,6 +730,52 @@ class _GeneralState extends State<_General> {
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
+            icon: const Icon(Icons.security_outlined),
+            label: const Text('Отозвать права администратора (UAC)'),
+            onPressed: () async {
+              try {
+                final devices = jsonDecode(await bind.mainListDexUac())
+                    as Map<String, dynamic>;
+                if (!context.mounted) return;
+                if (devices.isEmpty) {
+                  showToast('Нет доверенных устройств с разрешением UAC');
+                  return;
+                }
+                final selected = await showDialog<String>(
+                  context: context,
+                  builder: (dialogContext) => SimpleDialog(
+                    title: const Text('Отозвать UAC, сохранив доверие'),
+                    children: [
+                      for (final entry in devices.entries)
+                        ListTile(
+                          title: Text(entry.value['name'] as String),
+                          subtitle: Text('ID ${entry.value["id"]}'),
+                          trailing: TextButton(
+                            onPressed: () => Navigator.pop(dialogContext, entry.key),
+                            child: Text(translate('Revoke')),
+                          ),
+                        ),
+                      SimpleDialogOption(
+                        onPressed: () => Navigator.pop(dialogContext),
+                        child: Text(translate('Cancel')),
+                      ),
+                    ],
+                  ),
+                );
+                if (selected == null) return;
+                await bind.mainRevokeDexUac(id: selected);
+                showToast('Со следующего подключения UAC выключен. Доверие сохранено.');
+              } catch (error) {
+                showToast(error.toString());
+              }
+            },
+          ),
+        ),
+      );
+      children.add(
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
             icon: const Icon(Icons.devices_other_outlined),
             label: Text(translate('Revoke all always-allowed devices')),
             onPressed: () async {

@@ -1425,10 +1425,22 @@ pub fn main_update_id() -> bool {
     if !sessions::get_sessions().is_empty() {
         return false;
     }
-    if let Ok(Some(id)) = crate::ipc::get_config("dex-rotate-id") {
-        config::Config::set_key_confirmed(false);
-        config::Config::set_id(&id);
-        return true;
+    let old = config::Config::get_id();
+    let command = format!("dex-rotate-id:{old}");
+    let Ok(Some(id)) = crate::ipc::get_config(&command).or_else(|_| crate::ipc::get_config(&command)) else {
+        return false;
+    };
+    if id.is_empty() || id == old {
+        return false;
+    }
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if let Ok(Some(confirmed)) = crate::ipc::get_config("dex-confirmed-id") {
+            if confirmed == id {
+                config::Config::set_id(&confirmed);
+                return true;
+            }
+        }
     }
     false
 }

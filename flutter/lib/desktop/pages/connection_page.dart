@@ -503,7 +503,7 @@ class _ConnectionPageState extends State<ConnectionPage>
                                   if (!changed) {
                                     if (!context.mounted) return;
                                     ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(content: Text('Проверьте доступность хоста и завершите активные подключения.')),
+                                      const SnackBar(content: Text('Смена ID не подтверждена. Проверьте подключения и текущий ID.')),
                                     );
                                     return;
                                   }
@@ -514,7 +514,7 @@ class _ConnectionPageState extends State<ConnectionPage>
                                   });
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(
-                                      content: Text('Новый ID сохранён. Перезапустите DEX Remote для регистрации.'),
+                                      content: Text('Сервер подтвердил новый ID.'),
                                     ),
                                   );
                                 } catch (e) {

@@ -421,10 +421,15 @@ async fn create_relay_connection_(
     let licence_key = crate::get_key(true).await;
     msg_out.set_request_relay(RequestRelay {
         licence_key,
-        uuid,
+        id: if crate::is_dex_remote() { Config::get_id() } else { String::new() },
+        switch_code: if crate::is_dex_remote() { "target".into() } else { String::new() },
+        uuid: uuid.clone(),
         ..Default::default()
     });
     stream.send(&msg_out).await?;
+    if crate::is_dex_remote() {
+        crate::common::dex_relay_proof(&mut stream, &uuid, "target").await?;
+    }
     create_tcp_connection(server, stream, peer_addr, secure, meta).await?;
     Ok(())
 }

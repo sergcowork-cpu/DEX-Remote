@@ -122,10 +122,25 @@ impl Connection<'_> {
             self.dex_auto_accept = None;
             return Ok(false);
         }
+        use hbb_common::sodiumoxide::crypto::sign;
+        let envelope = std::mem::take(&mut self.lr.trusted_device_v2_token);
+        let mut challenge = b"DEX2-trust".to_vec();
+        challenge.extend_from_slice(&self.lr.password);
+        challenge.extend_from_slice(self.lr.my_legacy_id.as_bytes());
+        let end = 32 + 64 + challenge.len();
+        self.dex_auto_accept = None;
+        if envelope.len() != end && envelope.len() != end + crate::trusted_devices::TOKEN_BYTES {
+            return Ok(false);
+        }
+        let Some(key) = sign::PublicKey::from_slice(&envelope[..32]) else {
+            return Ok(false);
+        };
+        if sign::verify(&envelope[32..end], &key).ok() != Some(challenge) {
+            return Ok(false);
+        }
+        let identity = format!("DEX2:{}:{}", crate::common::encode64(&envelope[..32]), self.lr.my_legacy_id);
         let attempt = crate::trusted_devices::dex_auto_accept::begin(
-            &self.lr.trusted_device_v2_token,
-            true,
-            &self.lr.my_legacy_id,
+            &envelope[end..], true, &identity,
         )?;
         let trusted = attempt.is_trusted();
         self.dex_auto_accept = Some(attempt);

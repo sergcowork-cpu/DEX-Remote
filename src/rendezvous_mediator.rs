@@ -302,6 +302,7 @@ pub struct RendezvousMediator {
     host: String,
     host_prefix: String,
     keep_alive: i32,
+    registering_id: String,
 }
 
 impl RendezvousMediator {
@@ -435,6 +436,7 @@ impl RendezvousMediator {
             host: host.clone(),
             host_prefix: Self::get_host_prefix(&host),
             keep_alive: crate::DEFAULT_KEEP_ALIVE,
+            registering_id: String::new(),
         };
 
         let mut timer = crate::rustdesk_interval(interval(crate::TIMER_OUT));
@@ -564,6 +566,9 @@ impl RendezvousMediator {
             }
             Some(rendezvous_message::Union::RegisterPkResponse(rpr)) => {
                 update_latency();
+                if crate::is_dex_remote() && self.registering_id != Config::get_id() {
+                    return Ok(());
+                }
                 match rpr.result.enum_value() {
                     Ok(register_pk_response::Result::OK) => {
                         Config::set_key_confirmed(true);
@@ -659,6 +664,7 @@ impl RendezvousMediator {
             host: host.clone(),
             host_prefix: Self::get_host_prefix(&host),
             keep_alive: crate::DEFAULT_KEEP_ALIVE,
+            registering_id: String::new(),
         };
         let mut timer = crate::rustdesk_interval(interval(crate::TIMER_OUT));
         let mut last_register_sent: Option<Instant> = None;
@@ -799,13 +805,26 @@ impl RendezvousMediator {
             webrtc_sdp_answer,
             ..Default::default()
         };
-        if initiate {
+        if initiate || crate::is_dex_remote() {
             rr.uuid = uuid.clone();
             rr.relay_server = relay_server.clone();
             rr.set_id(Config::get_id());
         }
+        if crate::is_dex_remote() {
+            let mut proof = b"DEX2-response".to_vec();
+            proof.extend_from_slice(&rr.write_to_bytes()?);
+            rr.webrtc_sdp_answer.clear();
+            rr.refuse_reason = crate::common::encode64(crate::common::dex_signed_message(&proof)?);
+        }
         msg_out.set_relay_response(rr);
         socket.send(&msg_out).await?;
+        if crate::is_dex_remote() {
+            let ack = crate::get_next_nonkeyexchange_msg(&mut socket, Some(CONNECT_TIMEOUT)).await;
+            if !matches!(ack.and_then(|m| m.union), Some(rendezvous_message::Union::RelayResponse(r))
+                if r.uuid == uuid && r.refuse_reason.is_empty()) {
+                bail!("DEX relay session was not confirmed");
+            }
+        }
         crate::create_relay_connection(
             server,
             relay_server,
@@ -1332,6 +1351,7 @@ impl RendezvousMediator {
         let pk = Config::get_key_pair().1;
         let uuid = hbb_common::get_uuid();
         let id = Config::get_id();
+        self.registering_id = id.clone();
         msg_out.set_register_pk(RegisterPk {
             id,
             uuid: uuid.into(),
@@ -1862,6 +1882,7 @@ mod tests {
             host: host.to_string(),
             host_prefix: String::new(),
             keep_alive: 0,
+            registering_id: String::new(),
         };
         let msg_punch = PunchHoleSent {
             webrtc_sdp_answer: "answer".to_owned(),
@@ -1928,6 +1949,7 @@ mod tests {
             host: host.to_string(),
             host_prefix: String::new(),
             keep_alive: 0,
+            registering_id: String::new(),
         };
         let now = Instant::now();
         super::remember_reported_relay("reported-relay.example", now);

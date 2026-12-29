@@ -25,8 +25,27 @@ install -d -m 755 "$base" "$base/bin"
 install -d -m 700 -o "$user" -g "$user" "$base/data"
 install -d -m 700 "$base/backups"
 if [[ -f "$base/bin/hbbs" ]]; then
+  backup=$(mktemp "$base/backups/pre-update-XXXXXXXX.tar.gz")
+  units=$(mktemp -d "$base/backups/units-XXXXXXXX")
+  cp -p /etc/systemd/system/dex-remote-{access,hbbs,hbbr}.service "$units/"
+  verified=0
+  rollback() {
+    trap - EXIT
+    if [[ $verified == 1 ]]; then
+      cp -p "$units"/*.service /etc/systemd/system/
+      systemctl daemon-reload
+      bash native-ops.sh restore "$backup"
+    else
+      systemctl start dex-remote-access dex-remote-hbbs dex-remote-hbbr
+    fi
+    exit 1
+  }
+  trap rollback EXIT
   systemctl stop dex-remote-hbbs dex-remote-hbbr dex-remote-access
-  (umask 077; tar -czf "$base/backups/pre-update-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" -C "$base" bin data access_manager.py server.env)
+  tar -czf "$backup" -C "$base" bin data access_manager.py server.env
+  sha256sum "$backup" > "$backup.sha256"
+  bash native-ops.sh verify "$backup"
+  verified=1
 fi
 install -m 755 server-bin/hbbs server-bin/hbbr "$base/bin/"
 install -m 644 access_manager.py "$base/"
@@ -73,7 +92,9 @@ for i in {1..30}; do
 done
 python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:21120/v1/policy",timeout=2)'
 systemctl enable --now dex-remote-hbbs dex-remote-hbbr
-systemctl is-active dex-remote-access dex-remote-hbbs dex-remote-hbbr
+bash native-ops.sh status
 for i in {1..20}; do [[ -s "$base/data/id_ed25519.pub" ]] && break; sleep 1; done
+test -s "$base/data/id_ed25519.pub"
+trap - EXIT
 cat "$base/data/id_ed25519.pub"
 echo "Keep both key policies disabled. Do not expose TCP 8080 or 21120."

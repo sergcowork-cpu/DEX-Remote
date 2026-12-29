@@ -109,10 +109,19 @@ class BuildPlanTests(unittest.TestCase):
         self.write("ci/dex_build_plan.py", "planner change\n")
         self.write("ROADMAP.txt", "progress\n")
         self.write("PROJECT_LOG.txt", "log\n")
-        self.write(".github/workflows/dex-release.yml", "workflow changed\n")
+
         self.commit("CI and project notes")
         plan = self.plan()
         self.assertFalse(plan["components"]["server"]["changed"])
+        self.assertFalse(plan["components"]["windows"]["changed"])
+
+    def test_server_recipe_change(self):
+        self.add_baseline("server")
+        self.add_baseline("windows")
+        self.write(".github/workflows/dex-release.yml", "workflow changed\n")
+        self.commit("change pinned server recipe")
+        plan = self.plan()
+        self.assertTrue(plan["components"]["server"]["changed"])
         self.assertFalse(plan["components"]["windows"]["changed"])
 
     def test_non_ancestor_baseline_fails_closed(self):
@@ -135,7 +144,7 @@ class BuildPlanTests(unittest.TestCase):
         plan = self.plan()
         plan_file = self.root / "plan.json"
         plan_file.write_text(json.dumps(plan))
-        remote = self.root.parent / "remote.git"
+        remote = self.root / ".git" / "test-remote.git"
         subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
         git(self.root, "remote", "add", "origin", str(remote))
         git(self.root, "push", "-q", "-u", "origin", "HEAD")

@@ -1046,6 +1046,25 @@ pub fn check_relay_uuid(uuid: &str) -> ResultType<()> {
     Ok(())
 }
 
+pub fn dex_signed_message(message: &[u8]) -> ResultType<Vec<u8>> {
+    let secret = sign::SecretKey::from_slice(&Config::get_key_pair().0)
+        .ok_or_else(|| anyhow!("DEX device key unavailable"))?;
+    Ok(sign::sign(message, &secret))
+}
+
+pub async fn dex_relay_proof(stream: &mut Stream, uuid: &str, role: &str) -> ResultType<()> {
+    check_relay_uuid(uuid)?;
+    let nonce = stream.next_timeout(5000).await
+        .ok_or_else(|| anyhow!("DEX relay challenge missing"))??;
+    if nonce.len() != 32 {
+        bail!("Invalid DEX relay challenge");
+    }
+    let mut message = format!("DEX2-leg:{uuid}:{role}:").into_bytes();
+    message.extend_from_slice(&nonce);
+    stream.send_bytes(dex_signed_message(&message)?.into()).await?;
+    Ok(())
+}
+
 pub const POSTFIX_SERVICE: &'static str = "_service";
 
 #[inline]

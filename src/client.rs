@@ -984,7 +984,11 @@ impl Client {
             udp_port: udp_nat_port as _,
             force_relay: interface.is_force_relay(),
             socket_addr_v6: ipv6.1.unwrap_or_default(),
-            switch_code,
+            switch_code: if crate::is_dex_remote() {
+                format!("DEX1:{}:{}", Config::get_id(), switch_code)
+            } else {
+                switch_code
+            },
             // The offer's envelope itself declares its ICE policy (`ice_policy: "all"` under
             // pure ws), telling the controlled side its answer may gather every candidate
             // type despite force_relay instead of requiring TURN.
@@ -1854,7 +1858,7 @@ impl Client {
                 uuid: uuid.clone(),
                 relay_server: relay_server.clone(),
                 secure,
-                // DEX1 carries the authenticated initiator ID to hbbs. The original
+                // DEX1 identifies the claimed initiator. hbbr verifies possession. The original
                 // switch code is retained after the second delimiter and restored by hbbs.
                 switch_code: format!("DEX1:{}:{}", Config::get_id(), switch_code),
                 ..Default::default()
@@ -1867,6 +1871,10 @@ impl Client {
                 if let Some(rendezvous_message::Union::RelayResponse(rs)) = msg_in.union {
                     if !rs.refuse_reason.is_empty() {
                         bail!(rs.refuse_reason);
+                    }
+                    if crate::is_dex_remote() {
+                        crate::common::check_relay_uuid(&rs.uuid)?;
+                        uuid = rs.uuid;
                     }
                     succeed = true;
                     break;
@@ -1900,15 +1908,17 @@ impl Client {
         .with_context(|| "Failed to connect to relay server")?;
         let mut msg_out = RendezvousMessage::new();
         msg_out.set_request_relay(RequestRelay {
-            // Keep the upstream hbbr licence key intact while attaching the
-            // initiator identity for the DEX Relay policy check.
-            licence_key: format!("{}|DEX1:{}", key, Config::get_id()),
-            id: peer.to_owned(),
-            uuid,
+            licence_key: key.to_owned(),
+            id: if crate::is_dex_remote() { Config::get_id() } else { peer.to_owned() },
+            switch_code: if crate::is_dex_remote() { "initiator".into() } else { String::new() },
+            uuid: uuid.clone(),
             conn_type: conn_type.into(),
             ..Default::default()
         });
         conn.send(&msg_out).await?;
+        if crate::is_dex_remote() {
+            crate::common::dex_relay_proof(&mut conn, &uuid, "initiator").await?;
+        }
         Ok(conn)
     }
 

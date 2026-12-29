@@ -986,21 +986,10 @@ async fn handle(data: Data, stream: &mut Connection) {
         Data::Config((name, value)) => match value {
             None => {
                 let value;
-                if name == "dex-rotate-id" {
-                    static ROTATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
-                    let _guard = ROTATION.lock().unwrap();
-                    let old = Config::get_id();
-                    if old.is_empty() || !crate::Connection::alive_conns().is_empty() {
-                        value = None;
-                    } else {
-                        if Config::get_option("dex_stable_id").is_empty() {
-                            Config::set_option("dex_stable_id".into(), old.clone());
-                        }
-                        Config::set_key_confirmed(false);
-                        Config::update_id();
-                        let new_id = Config::get_id();
-                        value = (new_id != old && !new_id.is_empty()).then_some(new_id);
-                    }
+                if let Some(expected) = name.strip_prefix("dex-rotate-id:") {
+                    value = crate::Connection::rotate_dex_id(expected);
+                } else if name == "dex-confirmed-id" {
+                    value = Config::get_key_confirmed().then(Config::get_id);
                 } else if name == "id" {
                     value = Some(Config::get_id());
                 } else if name == "temporary-password" {

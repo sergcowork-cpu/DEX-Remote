@@ -21,9 +21,16 @@ def init():
   initiator_used INTEGER NOT NULL DEFAULT 0,target_used INTEGER NOT NULL DEFAULT 0
  );
  CREATE INDEX IF NOT EXISTS relay_tickets_expiry ON relay_tickets(expires);""")
+ with closing(db()) as c, c:
+  columns = {row["name"] for row in c.execute("PRAGMA table_info(relay_tickets)")}
+  if "initiator_pk" not in columns:
+   c.execute("BEGIN IMMEDIATE")
+   c.execute("ALTER TABLE relay_tickets ADD COLUMN initiator_pk TEXT")
+   c.execute("ALTER TABLE relay_tickets ADD COLUMN target_pk TEXT")
+
 def val(c,k):return c.execute("SELECT v FROM settings WHERE k=?",(k,)).fetchone()[0]
 def log(c,k,cid="",detail=""):c.execute("INSERT INTO events(at,kind,computer_id,detail) VALUES(?,?,?,?)",(int(time.time()),k,cid,detail))
-# Internal ticket primitives. Not yet connected to the public relay protocol.
+# Only hbbs and hbbr use the loopback ticket API.
 RELAY_TICKET_TTL=60
 MAX_RELAY_TICKETS=4096
 
@@ -91,6 +98,46 @@ async function revokeComputer(id){if(confirm('Отозвать компьюте�
 async function bulk(){var ids=Array.from(document.querySelectorAll('.pick:checked')).map(function(x){return x.value});if(!ids.length)return say('Выберите компьютеры');if(confirm('Выдать Full-разрешение для '+ids.length+' ПК?')){var x=await api('/admin/bulk-grant',{ids:ids});say('Выдано: '+x.issued+'; пропущено: '+x.skipped);load()}}
 load();
 </script>"""
+def bind_relay(c, request):
+    import base64
+    keys = [request[role+"_pk"] for role in ("initiator", "target")]
+    if any(not isinstance(key, str) or len(base64.b64decode(key, validate=True)) != 32 for key in keys):
+        raise ValueError("invalid device key")
+    if keys[0] == keys[1]:
+        return 403, {"allowed": False}
+    session = request["session_id"]
+    status, result = issue_relay_ticket(c, session, request["initiator"], request["target"])
+    if status != 200:
+        return status, result
+    c.execute("UPDATE relay_tickets SET initiator_pk=?,target_pk=? WHERE session_id=?", (*keys,session))
+    return 200, {"expires": result["expires"]}
+
+
+def relay_leg(c, request, consume=False):
+    role = request["role"]
+    if role not in ("initiator", "target"):
+        raise ValueError("invalid role")
+    session = ticket_id(request["session_id"])
+    row = c.execute("SELECT * FROM relay_tickets WHERE session_id=?", (session,)).fetchone()
+    denied = 403, {"allowed": False}
+    if not row or row["expires"] <= time.time() or row[role+"_used"]:
+        return denied
+    if row[role] != request["id"] or not row[role+"_pk"]:
+        return denied
+    if not relay_allowed(c, row["initiator"]):
+        return denied
+    if not c.execute("SELECT 1 FROM computers WHERE id=? AND revoked=0", (row["target"],)).fetchone():
+        return denied
+    # The generation prevents a delayed proof from consuming a reissued session.
+    generation = row["initiator_hash"]
+    if not consume:
+        return 200, {"pk": row[role+"_pk"], "generation": generation}
+    if generation != request["generation"]:
+        return denied
+    c.execute("UPDATE relay_tickets SET "+role+"_used=1 WHERE session_id=?", (session,))
+    return 200, {"allowed": True}
+
+
 class H(BaseHTTPRequestHandler):
  kind="api"
  def log_message(self,*a):pass
@@ -145,10 +192,10 @@ class H(BaseHTTPRequestHandler):
       log(c,"bulk_grant",detail="issued=%d skipped=%d"%(ok,skip));c.commit();self.out(200,{"issued":ok,"skipped":skip});return
     else:
      if p=="/v1/relay-ticket/issue":
-      status,result=issue_relay_ticket(c,d["session_id"],d["initiator"],d["target"])
+      status,result=bind_relay(c,d)
       c.commit();self.out(status,result);return
-     if p=="/v1/relay-ticket/consume":
-      status,result=consume_relay_ticket(c,d["session_id"],d["role"],d["ticket"])
+     if p in ("/v1/relay-ticket/inspect","/v1/relay-ticket/consume"):
+      status,result=relay_leg(c,d,p.endswith("/consume"))
       c.commit();self.out(status,result);return
      if p=="/v1/register":
       cid=str(d.get("id","")).strip()[:128];name=str(d.get("name","")).strip()[:128]

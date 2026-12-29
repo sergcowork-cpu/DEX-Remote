@@ -138,6 +138,10 @@ bool FlutterWindow::OnCreate() {
   channel.SetMethodCallHandler(
     [this](const flutter::MethodCall<>& call, std::unique_ptr<flutter::MethodResult<>> result) {
       if (call.method_name() == "dexHide") {
+        if (RemovePropW(GetHandle(), L"DexExit")) {
+          result->Success(flutter::EncodableValue(false));
+          return;
+        }
         wchar_t value[2]{};
         DWORD size = sizeof(value);
         auto icon = TrayData(GetHandle());
@@ -240,7 +244,8 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       if (choice == 2) {
         auto icon = TrayData(hwnd);
         Shell_NotifyIconW(NIM_DELETE, &icon);
-        DestroyWindow(hwnd);
+        SetPropW(hwnd, L"DexExit", hwnd);
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
         return 0;
       }
     }

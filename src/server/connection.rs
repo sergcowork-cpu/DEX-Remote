@@ -6021,6 +6021,27 @@ impl Connection<'_> {
         allow_err!(self.stream.send(&msg).await);
     }
 
+    // Serialize the ID write with ConnectionID registration, including unauthenticated peers.
+    pub fn rotate_dex_id(expected: &str) -> Option<String> {
+        let active = ALIVE_CONNS.lock().unwrap();
+        let old = Config::get_id();
+        if !active.is_empty() || old.is_empty() || !crate::is_dex_remote() {
+            return None;
+        }
+        if old != expected {
+            return Some(old);
+        }
+        if Config::get_option("dex_stable_id").is_empty() {
+            Config::set_option("dex_stable_id".into(), old.clone());
+        }
+        Config::set_key_confirmed(false);
+        Config::update_id();
+        let new_id = Config::get_id();
+        drop(active);
+        crate::rendezvous_mediator::RendezvousMediator::restart();
+        (new_id != old && !new_id.is_empty()).then_some(new_id)
+    }
+
     pub fn alive_conns() -> Vec<i32> {
         ALIVE_CONNS.lock().unwrap().clone()
     }

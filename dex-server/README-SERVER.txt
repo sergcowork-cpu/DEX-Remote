@@ -1,5 +1,5 @@
 DEX REMOTE — ИНСТРУКЦИЯ ПО УСТАНОВКЕ СЕРВЕРА
-Версия 2.0 | 26.12.2026
+DEX Remote 1.0 rc2 | Тестовый контур
 Пакет: DEX-Server-Ubuntu24.04-amd64
 Native-развёртывание: Ubuntu Server 24.04 LTS x86_64.
 
@@ -8,7 +8,7 @@ Native-развёртывание: Ubuntu Server 24.04 LTS x86_64.
 GitHub → DEX-Remote → Actions → DEX unified test and build → выберите нужный успешный run.
 В разделе Artifacts скачайте DEX-Server-Ubuntu24.04-amd64.
 
-GitHub скачивает и автоматически распаковывает артефакт. Пропустите unzip и перейдите к проверке SHA256SUMS.txt.
+При скачивании через браузер распакуйте внешний ZIP. Внутри находятся два файла.
 
 - DEX-Server-Ubuntu24.04-amd64.tar.gz — собственно серверный пакет;
 - SHA256SUMS.txt — контрольная сумма TAR.GZ.
@@ -20,7 +20,7 @@ GitHub скачивает и автоматически распаковывае
    gh auth login
    gh run download RUN_ID --repo sergcowork-cpu/DEX-Remote --name DEX-Server-Ubuntu24.04-amd64 --dir ./DEX-Server-artifact
 Замените RUN_ID числом из URL выбранного запуска GitHub Actions. Команда скачивает
-внешний ZIP-артефакт в указанный каталог; затем выполните распаковку из раздела 2.
+и распаковывает артефакт в указанный каталог. Пропустите unzip из раздела 2.
 
 1. ПОДГОТОВКА VPS
 
@@ -202,20 +202,15 @@ GitHub → Repository → Settings → Secrets and variables → Actions.
 Выберите нужную резервную копию:
    sudo ls -lt /opt/dex-remote/backups/pre-update-*.tar.gz
 
-Остановите службы:
-   sudo systemctl stop dex-remote-hbbs dex-remote-hbbr dex-remote-access
+Из каталога сборки проверьте архив и восстановите его при необходимости.
+Для ручного восстановления используйте архив с соседним файлом .sha256.
+   sudo bash native-ops.sh verify /PATH/TO/BACKUP.tar.gz
+   sudo bash native-ops.sh restore /PATH/TO/BACKUP.tar.gz
+   sudo bash native-ops.sh status
 
-Восстановите архив, указав полный путь выбранного файла:
-   sudo tar -xzf /PATH/TO/BACKUP.tar.gz -C /opt/dex-remote
-
-Проверьте владельца данных:
-   sudo chown -R dex-remote:dex-remote /opt/dex-remote/data
-
-Запустите службы:
-   sudo systemctl daemon-reload
-   sudo systemctl start dex-remote-access
-   sudo systemctl start dex-remote-hbbs dex-remote-hbbr
-   sudo systemctl is-active dex-remote-access dex-remote-hbbs dex-remote-hbbr
+При обновлении установщик сохраняет также файлы служб и при ошибке запускает откат.
+При ручном восстановлении используются текущие файлы служб.
+Предыдущая установка остаётся в backups/before-restore-*.
 
 Архив содержит bin, data, access_manager.py и server.env. Не удаляйте data:
 там находятся ключи сервера и база Access Manager.

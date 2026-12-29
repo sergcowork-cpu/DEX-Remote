@@ -78,6 +78,47 @@ class TicketTests(unittest.TestCase):
         self.c.execute("BEGIN IMMEDIATE")
         self.assertEqual(am.consume_relay_ticket(self.c, *args, now=102)[0], 403)
 
+    def binding(self):
+        import base64
+        body = {"session_id": "pair", "initiator": "initiator", "target": "target",
+                "initiator_pk": base64.b64encode(bytes(range(32))).decode(),
+                "target_pk": base64.b64encode(bytes(range(1,33))).decode()}
+        self.assertEqual(am.bind_relay(self.c, body)[0], 200)
+        request = {"session_id":"pair", "role":"initiator", "id":"initiator"}
+        status, reply = am.relay_leg(self.c, request)
+        self.assertEqual(status, 200)
+        self.assertEqual(reply["pk"], body["initiator_pk"])
+        request["generation"] = reply["generation"]
+        return request
+
+    def test_role_generation_and_revocation(self):
+        request = self.binding()
+        for change in ({"role":"target"}, {"id":""}, {"generation":"expired"}, {"session_id":"wrong"}):
+            self.assertEqual(am.relay_leg(self.c, request | change, True)[0], 403)
+        self.c.execute("UPDATE computers SET revoked=1 WHERE id='target'")
+        self.assertEqual(am.relay_leg(self.c, request, True)[0], 403)
+
+    def test_unbound_and_expired(self):
+        am.issue_relay_ticket(self.c, "old", "initiator", "target")
+        request = self.binding()
+        self.assertEqual(am.relay_leg(self.c, request | {"session_id":"old"})[0], 403)
+        self.c.execute("UPDATE relay_tickets SET expires=0")
+        self.assertEqual(am.relay_leg(self.c, request, True)[0], 403)
+
+    def test_concurrent_consume(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import closing
+        request = self.binding()
+        self.c.commit()
+
+        def consume(_):
+            with closing(am.db()) as connection, connection:
+                connection.execute("BEGIN IMMEDIATE")
+                return am.relay_leg(connection, request, True)[0]
+
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(consume, range(2))), [200, 403])
+
     def test_only_hashes_are_stored(self):
         _, ticket=self.issue()
         row=self.c.execute("SELECT * FROM relay_tickets").fetchone()

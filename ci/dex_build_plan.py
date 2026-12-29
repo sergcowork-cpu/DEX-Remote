@@ -16,7 +16,7 @@ COMPONENTS = {
     "server": {
         "tag_prefix": "dex-server-build-",
         "artifact": "DEX-Server-Ubuntu24.04-amd64",
-        "paths": ("dex-server",),
+        "paths": ("dex-server", "ci/test_dex_relay.py", ".github/workflows/dex-release.yml"),
     },
     "windows": {
         "tag_prefix": "dex-windows-build-",

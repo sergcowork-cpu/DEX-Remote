@@ -90,6 +90,9 @@ impl Session {
         self.loaded_token = None;
         if let Some(message::Union::LoginRequest(request)) = message.union.as_mut() {
             request.my_legacy_id = Config::get_option("dex_stable_id");
+            if crate::is_dex_remote() && request.my_legacy_id.is_empty() {
+                request.my_legacy_id = Config::get_id();
+            }
         }
         if let (Some(credentials), Some(message::Union::LoginRequest(request))) =
             (self.credentials.clone(), message.union.as_mut())
@@ -114,7 +117,17 @@ impl Session {
                 if !token.is_empty() {
                     self.loaded_token = Some(token.clone());
                 }
-                request.trusted_device_v2_token = token.into();
+                if crate::is_dex_remote() {
+                    let mut challenge = b"DEX2-trust".to_vec();
+                    challenge.extend_from_slice(&request.password);
+                    challenge.extend_from_slice(request.my_legacy_id.as_bytes());
+                    let mut envelope = Config::get_key_pair().1;
+                    envelope.extend_from_slice(&crate::common::dex_signed_message(&challenge)?);
+                    envelope.extend_from_slice(&token);
+                    request.trusted_device_v2_token = envelope.into();
+                } else {
+                    request.trusted_device_v2_token = token.into();
+                }
             }
         }
         Ok(message)

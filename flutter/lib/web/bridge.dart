@@ -1825,6 +1825,9 @@ class RustdeskImpl {
         'Y';
   }
 
+  Future<String> mainGetDexPin({dynamic hint}) async => '';
+  Future<void> mainSetDexPin({required String pin, dynamic hint}) async {}
+
   Future<String> mainGetTrustedDevices({dynamic hint}) {
     throw UnimplementedError("mainGetTrustedDevices");
   }

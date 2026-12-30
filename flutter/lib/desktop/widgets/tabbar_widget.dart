@@ -442,6 +442,8 @@ class _DesktopTabState extends State<DesktopTab>
     super.onWindowResized();
   }
 
+  bool _dexClosing = false;
+
   @override
   void onWindowClose() async {
     mainWindowClose() async => await windowManager.hide();
@@ -482,15 +484,30 @@ class _DesktopTabState extends State<DesktopTab>
     await _saveFrame(flush: true);
 
     if (isMainWindow && isWindows && bind.mainGetAppNameSync() == 'DEXRemote') {
+      if (_dexClosing) return;
+      _dexClosing = true;
       const host = MethodChannel('org.rustdesk.rustdesk/host');
       try {
-        if (await host.invokeMethod<bool>('dexHide') == true) return;
+        if (await host.invokeMethod<bool>('dexHide') == true) {
+          _dexClosing = false;
+          return;
+        }
       } catch (error) {
         debugPrint('DEX tray unavailable: $error');
       }
-      await rustDeskWinManager.closeAllSubWindows();
-      bind.mainOnMainWindowClose();
-      exit(0);
+      try {
+        await rustDeskWinManager.closeAllSubWindows().timeout(const Duration(seconds: 4));
+      } catch (error) {
+        debugPrint('DEX child window cleanup: $error');
+      }
+      try {
+        await bind.mainOnMainWindowClose().timeout(const Duration(seconds: 2));
+      } catch (error) {
+        debugPrint('DEX portable cleanup: $error');
+      }
+      await windowManager.setPreventClose(false);
+      await windowManager.close();
+      return;
     }
     // hide window on close
     if (isMainWindow) {

@@ -16,12 +16,15 @@ import 'package:url_launcher/url_launcher_string.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 
+import 'desktop_setting_page.dart' show dexWindowsOptions;
 import '../../common.dart';
 import '../../common/formatter/id_formatter.dart';
 import '../../common/widgets/peer_tab_page.dart';
 import '../../common/widgets/autocomplete.dart';
 import '../../models/platform_model.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
+
+part 'dex_settings.dart';
 
 class OnlineStatusWidget extends StatefulWidget {
   const OnlineStatusWidget({Key? key, this.onSvcStatusChanged})
@@ -202,6 +205,21 @@ class _ConnectionPageState extends State<ConnectionPage>
     with SingleTickerProviderStateMixin, WindowListener {
   /// Controller for the id input bar.
   final _idController = IDTextEditingController();
+  int _dexPinRequest = 0;
+  String _dexPin = '';
+  bool _dexUseRemotePin = false;
+
+  Future<void> _refreshDexPin() async {
+    final request = ++_dexPinRequest;
+    String value = '';
+    try {
+      value = await bind.mainGetDexPin();
+    } catch (_) {
+      debugPrint('DEX PIN settings unavailable');
+    }
+    if (mounted && request == _dexPinRequest) setState(() => _dexPin = value);
+  }
+
   final _dexAddressController = TextEditingController();
   String? _dexAddressError;
   late Future<List<NetworkInterface>> _dexInterfaces = NetworkInterface.list(type: InternetAddressType.IPv4);
@@ -226,6 +244,8 @@ class _ConnectionPageState extends State<ConnectionPage>
     super.initState();
     if (bind.mainGetAppNameSync() != 'DEXRemote') {
       _allPeersLoader.init(setState);
+    } else if (isWindows) {
+      _refreshDexPin();
     }
     _idFocusNode.addListener(onFocusChanged);
     if (bind.mainGetAppNameSync() != 'DEXRemote' && _idController.text.isEmpty) {
@@ -287,6 +307,11 @@ class _ConnectionPageState extends State<ConnectionPage>
     stateGlobal.resizeEdgeSize.value = stateGlobal.isMaximized.isTrue
         ? kMaximizeEdgeSize
         : windowResizeEdgeSize;
+  }
+
+  @override
+  void onWindowFocus() {
+    if (isWindows && bind.mainGetAppNameSync() == 'DEXRemote') _refreshDexPin();
   }
 
   @override
@@ -436,7 +461,7 @@ class _ConnectionPageState extends State<ConnectionPage>
         return;
       }
       setState(() => _dexAddressError = null);
-      connect(context, address, isFileTransfer: files, loginMethod: 'request-approval');
+      connect(context, address, isFileTransfer: files, loginMethod: _dexUseRemotePin ? '' : 'request-approval');
     }
 
     return AnimatedBuilder(
@@ -461,7 +486,12 @@ class _ConnectionPageState extends State<ConnectionPage>
                   const SizedBox(width: 10),
                   Text('DEX Remote', style: Theme.of(context).textTheme.titleLarge),
                   const Spacer(),
-                  IconButton(onPressed: _dexConfigureServer, tooltip: 'Настройки сервера', icon: const Icon(Icons.settings_outlined)),
+                  IconButton(onPressed: () async {
+                    await showDialog<void>(
+                      context: context,
+                      builder: (_) => _DexSettings(server: _dexConfigureServer, refresh: _refreshDexPin),
+                    );
+                  }, tooltip: 'Настройки', icon: const Icon(Icons.settings_outlined)),
                 ]),
                 const SizedBox(height: 10),
                 Container(
@@ -529,6 +559,8 @@ class _ConnectionPageState extends State<ConnectionPage>
                         icon: const Icon(Icons.refresh, color: MyTheme.accent),
                       ),
                     ]),
+                    if (_dexPin.isNotEmpty)
+                      SelectableText('PIN  $_dexPin', style: const TextStyle(fontSize: 17)),
                     Row(children: [
                       Icon(Icons.circle, size: 9, color: statusColor),
                       const SizedBox(width: 8),
@@ -556,13 +588,21 @@ class _ConnectionPageState extends State<ConnectionPage>
                   onSubmitted: (_) => open(false),
                 ),
                 const SizedBox(height: 10),
+                CheckboxListTile(
+                  value: _dexUseRemotePin,
+                  onChanged: (v) => setState(() => _dexUseRemotePin = v == true),
+                  title: const Text('Подключиться по PIN'),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                ),
                 SizedBox(height: 38, child: ElevatedButton.icon(onPressed: () => open(false), icon: const Icon(Icons.monitor_outlined), label: const Text('Подключиться'))),
                 const SizedBox(height: 8),
                 SizedBox(height: 36, child: OutlinedButton.icon(onPressed: () => open(true), icon: const Icon(Icons.folder_open), label: const Text('Передача файлов'))),
                 const SizedBox(height: 10),
-                Text('Каждый новый сеанс требует подтверждения. Прямой IP — только доверенная LAN или защищённая VPN.', style: TextStyle(fontSize: 12, color: MyTheme.dexInfo(context))),
+                Text('Без PIN новое устройство требует подтверждения. Прямой IP — только доверенная LAN или защищённая VPN.', style: TextStyle(fontSize: 12, color: MyTheme.dexInfo(context))),
                 const SizedBox(height: 6),
-                Text('DEX Remote 1.2 • На базе RustDesk', style: TextStyle(fontSize: 11, color: MyTheme.dexNeutral(context))),
+                Text('DEX Remote 1.3 • На базе RustDesk', style: TextStyle(fontSize: 11, color: MyTheme.dexNeutral(context))),
               ],
             ),
           )),

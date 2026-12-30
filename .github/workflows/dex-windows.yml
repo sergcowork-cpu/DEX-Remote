@@ -2,6 +2,10 @@ name: DEX Remote Windows x64 (experimental)
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      dex_version:
+        type: string
+        default: '1.3'
     secrets:
       DEX_SERVER_PUBLIC_KEY:
         required: false
@@ -11,6 +15,7 @@ concurrency:
 permissions:
   contents: read
 env:
+  DEX_VERSION: ${{ inputs.dex_version || '1.3' }}
   SCITER_RUST_VERSION: "1.75" # https://github.com/rustdesk/rustdesk/discussions/7503, also 1.78 has ABI change which causes our sciter version not working, https://blog.rust-lang.org/2024/03/30/i128-layout-update.html
   RUST_VERSION: "1.75" # sciter failed on m1 with 1.78 because of https://blog.rust-lang.org/2024/03/30/i128-layout-update.html
   MAC_RUST_VERSION: "1.81" # 1.81 is requred for macos, because of https://github.com/yury/cidre requires 1.81
@@ -264,6 +269,11 @@ jobs:
         shell: bash
         run: echo "SODIUM_LIB_DIR=$VCPKG_ROOT/installed/${{ matrix.job.vcpkg-triplet }}/lib" >> "$GITHUB_ENV"
 
+      - name: Stamp DEX client version
+        shell: bash
+        run: |
+          sed -i "s/DEX Remote 1.3 •/DEX Remote $DEX_VERSION •/" flutter/lib/desktop/pages/connection_page.dart
+          grep -F "DEX Remote $DEX_VERSION •" flutter/lib/desktop/pages/connection_page.dart
       - name: Test DEX desktop UAC isolation
         shell: pwsh
         run: |
@@ -281,6 +291,15 @@ jobs:
           python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec ${{ matrix.job.build-args }}
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Move-Item ./flutter/build/windows/x64/runner/Release ./rustdesk
+      - name: Test DEX PIN and trusted device settings
+        shell: pwsh
+        run: cargo test --locked --release --lib --features hwcodec,vram,flutter trusted_devices::dex_auto_accept::tests
+      - name: Check DEX tray, second launch and 20 exit cycles
+        shell: pwsh
+        timeout-minutes: 8
+        env:
+          DEX_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./ci/test_dex_windows_exit.ps1
       - name: Preserve Windows resources
         shell: bash
         run: |
@@ -331,7 +350,7 @@ jobs:
           popd
           mkdir -p ./dex-dist
           cp ./target/release/rustdesk-portable-packer.exe ./dex-dist/DEX_Remote.exe
-          cp ./README-WINDOWS.txt ./dex-dist/README-WINDOWS.txt
+          sed "s/Версия документа: 1.3/Версия документа: $DEX_VERSION/" README-WINDOWS.txt > dex-dist/README-WINDOWS.txt
           (cd dex-dist && test -s README-WINDOWS.txt && sha256sum DEX_Remote.exe > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
       - name: Upload experimental unsigned portable build
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <memory>
 
 #include "win32_desktop.h"
 #include "flutter_window.h"
@@ -52,6 +53,32 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Remove possible trailing whitespace from command line arguments
   for (auto& argument : command_line_arguments) {
     argument.erase(argument.find_last_not_of(" \n\r\t"));
+  }
+
+  // The Flutter title can change from DEXRemote to DEX Remote after startup.
+  const bool dex_main = command_line_arguments.empty() &&
+      GetEnvironmentVariableW(L"DEX_PORTABLE_EXE_PATH", nullptr, 0) != 0;
+  std::unique_ptr<void, decltype(&CloseHandle)> dex_instance(nullptr, CloseHandle);
+  if (dex_main) {
+    HANDLE instance_lock = CreateMutexW(nullptr, FALSE, L"Local\\DEXRemote.Main");
+    const auto status = GetLastError();
+    dex_instance.reset(instance_lock);
+    if (instance_lock && status == ERROR_ALREADY_EXISTS) {
+      for (int retry = 0; retry < 50; ++retry) {
+        HWND other = nullptr;
+        while ((other = FindWindowExW(nullptr, other, getWindowClassName(), nullptr)) != nullptr) {
+          if (GetPropW(other, L"DexMainWindow")) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(other, &pid);
+            if (pid) AllowSetForegroundWindow(pid);
+            PostMessageW(other, WM_APP + 86, 0, 0);
+            return EXIT_SUCCESS;
+          }
+        }
+        Sleep(100);
+      }
+      return EXIT_FAILURE;
+    }
   }
 
   int args_len = 0;
@@ -182,6 +209,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   if (!window.CreateAndShow(window_title, origin, size, !is_cm_page)) {
       return EXIT_FAILURE;
   }
+  if (dex_main) SetPropW(window.GetHandle(), L"DexMainWindow", window.GetHandle());
   window.SetQuitOnClose(true);
 
   ::MSG msg;

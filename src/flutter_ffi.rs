@@ -2299,14 +2299,33 @@ pub fn cm_login_res(conn_id: i32, res: bool, trust_this_device: bool, allow_uac:
     }
 }
 
+pub fn main_get_dex_pin() -> hbb_common::anyhow::Result<String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    return Ok(String::new());
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    dex_settings_request(authority::Request::GetDexPin)
+}
+
+pub fn main_set_dex_pin(pin: String) -> hbb_common::anyhow::Result<()> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    return Ok(());
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    dex_settings_request(authority::Request::SetDexPin(pin)).map(|_| ())
+}
+
 pub fn main_list_dex_uac() -> hbb_common::anyhow::Result<String> {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     return Ok("{}".into());
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    dex_settings_request(authority::Request::ListDexUac)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn dex_settings_request(request: authority::Request) -> hbb_common::anyhow::Result<String> {
     hbb_common::tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(crate::ipc::trusted_devices(authority::Request::ListDexUac))
+        .block_on(crate::ipc::trusted_devices(request))
 }
 
 pub fn main_revoke_dex_uac(id: String) -> hbb_common::anyhow::Result<()> {

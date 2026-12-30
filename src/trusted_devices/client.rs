@@ -83,7 +83,12 @@ impl Session {
         }
     }
 
-    pub async fn login(&mut self, mut message: Message) -> ResultType<Message> {
+    #[cfg(test)]
+    pub async fn login(&mut self, message: Message) -> ResultType<Message> {
+        self.login_with_challenge(message, "").await
+    }
+
+    pub async fn login_with_challenge(&mut self, mut message: Message, nonce: &str) -> ResultType<Message> {
         self.supported = false;
         self.requested = false;
         self.legacy = false;
@@ -99,7 +104,12 @@ impl Session {
         {
             request.trusted_device_v2_supported = true;
             self.legacy = !request.hwid.is_empty();
-            if !request.password.is_empty() {
+            let needs_credential = if crate::is_dex_remote() {
+                request.password.is_empty() && !nonce.is_empty()
+            } else {
+                !request.password.is_empty()
+            };
+            if needs_credential {
                 request.trusted_device_v2_token.clear();
                 let token = match tokio::task::spawn_blocking(move || credentials.load()).await? {
                     Ok(token) => token.unwrap_or_default(),
@@ -119,7 +129,7 @@ impl Session {
                 }
                 if crate::is_dex_remote() {
                     let mut challenge = b"DEX2-trust".to_vec();
-                    challenge.extend_from_slice(&request.password);
+                    challenge.extend_from_slice(nonce.as_bytes());
                     challenge.extend_from_slice(request.my_legacy_id.as_bytes());
                     let mut envelope = Config::get_key_pair().1;
                     envelope.extend_from_slice(&crate::common::dex_signed_message(&challenge)?);

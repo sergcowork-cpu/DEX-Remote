@@ -125,7 +125,7 @@ impl Connection<'_> {
         use hbb_common::sodiumoxide::crypto::sign;
         let envelope = std::mem::take(&mut self.lr.trusted_device_v2_token);
         let mut challenge = b"DEX2-trust".to_vec();
-        challenge.extend_from_slice(&self.lr.password);
+        challenge.extend_from_slice(self.hash.challenge.as_bytes());
         challenge.extend_from_slice(self.lr.my_legacy_id.as_bytes());
         let end = 32 + 64 + challenge.len();
         self.dex_auto_accept = None;
@@ -152,7 +152,7 @@ impl Connection<'_> {
             return true;
         };
         if !response.has_peer_info()
-            || self.conn_audit_primary_auth != ConnAuditPrimaryAuth::TemporaryPassword
+            || self.conn_audit_primary_auth != ConnAuditPrimaryAuth::Click
         {
             return true;
         }

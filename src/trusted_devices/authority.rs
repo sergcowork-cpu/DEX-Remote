@@ -22,6 +22,8 @@ pub enum Request {
     RevokeDexUac(String),
     Remove(Vec<[u8; TOKEN_BYTES]>),
     Renew(Vec<[u8; TOKEN_BYTES]>),
+    GetDexPin,
+    SetDexPin(String),
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -56,6 +58,8 @@ pub fn handle(request: Request) -> ResultType<Response> {
     match request {
         Request::Clear => super::clear()?,
         Request::ClearDexAutoAccept => super::dex_auto_accept::clear()?,
+        Request::GetDexPin => return super::dex_auto_accept::pin().map(Response::Devices),
+        Request::SetDexPin(pin) => super::dex_auto_accept::set_pin(pin)?,
         Request::ListDexUac => return super::dex_auto_accept::uac_devices().map(Response::Devices),
         Request::RevokeDexUac(id) => super::dex_auto_accept::revoke_uac(&id)?,
         Request::List => return super::devices().map(Response::Devices),

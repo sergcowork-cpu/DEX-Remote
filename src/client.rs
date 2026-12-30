@@ -4740,6 +4740,10 @@ pub async fn handle_hash(
             return false;
         }
     }
+    if crate::is_dex_remote() && !lc.read().unwrap().skips_saved_password() {
+        interface.msgbox("input-password", "Password Required", "", "");
+        return true;
+    }
     // last password
     let mut password = lc.read().unwrap().password.clone();
     // preset password
@@ -4889,11 +4893,13 @@ async fn send_login(
     trust: &mut crate::trusted_devices::client::Session,
     peer: &mut Stream,
 ) -> ResultType<()> {
-    let msg_out = lc
-        .read()
-        .unwrap()
-        .create_login_msg(os_username, os_password, password);
-    let msg_out = trust.login(msg_out).await?;
+    let (msg_out, nonce) = {
+        let login = lc.read().unwrap();
+        let message = login.create_login_msg(os_username, os_password, password);
+        let nonce = if crate::is_dex_remote() { login.hash.challenge.clone() } else { String::new() };
+        (message, nonce)
+    };
+    let msg_out = trust.login_with_challenge(msg_out, &nonce).await?;
     peer.send(&msg_out).await
 }
 

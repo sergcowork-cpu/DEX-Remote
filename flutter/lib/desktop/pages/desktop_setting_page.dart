@@ -736,6 +736,7 @@ class _GeneralState extends State<_General> {
               try {
                 final devices = jsonDecode(await bind.mainListDexUac())
                     as Map<String, dynamic>;
+                devices.removeWhere((_, item) => item['uac'] != true);
                 if (!context.mounted) return;
                 if (devices.isEmpty) {
                   showToast('Нет доверенных устройств с разрешением UAC');
@@ -3547,6 +3548,11 @@ void changeSocks5Proxy() async {
 
 /// DEX Remote portable/installed Windows auto-start preference.
 /// Stored per-user; no administrator rights are required.
+Widget dexWindowsOptions() => const Column(children: [
+  _DexCloseToTrayOption(),
+  _DexAutoStartOption(),
+]);
+
 class _DexAutoStartOption extends StatefulWidget {
   const _DexAutoStartOption();
 
@@ -3622,7 +3628,7 @@ class _DexAutoStartOptionState extends State<_DexAutoStartOption> {
       onChanged: _loading ? null : (value) {
         if (value != null) _setEnabled(value);
       },
-      title: const Text('Автозапуск при загрузке'),
+      title: const Text('Запускать вместе с Windows'),
       subtitle: _loading ? const LinearProgressIndicator() : null,
       controlAffinity: ListTileControlAffinity.leading,
       contentPadding: EdgeInsets.zero,
@@ -3656,7 +3662,8 @@ class _DexCloseToTrayOptionState extends State<_DexCloseToTrayOption> {
         'query', _key, '/v', 'CloseToTray',
       ], runInShell: false);
       if (mounted) setState(() {
-        _enabled = result.exitCode == 0;
+        _enabled = result.exitCode == 0 &&
+            RegExp(r'REG_SZ\s+1\s*$').hasMatch(result.stdout.toString());
         _loading = false;
       });
     } catch (_) {
@@ -3698,7 +3705,7 @@ class _DexCloseToTrayOptionState extends State<_DexCloseToTrayOption> {
     onChanged: _loading ? null : (value) {
       if (value != null) _setEnabled(value);
     },
-    title: const Text('При закрытии в трей'),
+    title: const Text('При закрытии сворачивать в трей'),
     subtitle: _loading ? const LinearProgressIndicator() : null,
     controlAffinity: ListTileControlAffinity.leading,
     contentPadding: EdgeInsets.zero,

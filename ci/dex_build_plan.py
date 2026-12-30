@@ -16,7 +16,7 @@ COMPONENTS = {
     "server": {
         "tag_prefix": "dex-server-build-",
         "artifact": "DEX-Server-Ubuntu24.04-amd64",
-        "paths": ("dex-server", "ci/test_dex_relay.py", ".github/workflows/dex-release.yml"),
+        "paths": ("dex-server", "ci/dex_install_ru.txt", "ci/dex_bundle.py", "ci/test_dex_relay.py", ".github/workflows/dex-release.yml"),
     },
     "windows": {
         "tag_prefix": "dex-windows-build-",
@@ -28,7 +28,7 @@ COMPONENTS = {
             ".github/workflows/dex-windows.yml",
             ".github/workflows/dex-bridge.yml",
             ".gitmodules", "Cargo.toml", "Cargo.lock", "build.py",
-            "build.rs", "vcpkg.json", "Dockerfile", "README-WINDOWS.txt",
+            "ci/test_dex_windows_exit.ps1", "build.rs", "vcpkg.json", "Dockerfile", "README-WINDOWS.txt",
         ),
     },
 }
@@ -90,6 +90,7 @@ def tag_baseline(root: Path, component: str):
         "run_id": str(metadata["run_id"]),
         "run_attempt": str(metadata["run_attempt"]),
         "artifact": metadata.get("artifact", COMPONENTS[component]["artifact"]),
+        "version": metadata.get("version", "1.2"),
         "baseline": "tag",
         "tag": tag,
         "artifact_expired": None,
@@ -192,6 +193,33 @@ def make_plan(root: Path, repo: str, branch: str, workflow_file: str,
         }
     return result
 
+def next_version(tags):
+    numbers = [int(m[1] or 0) for tag in tags
+               if (m := re.fullmatch(r"dex-v1[.]3(?:[.]([0-9]+))?", tag))]
+    return f"1.3.{max(numbers) + 1}" if numbers else "1.3"
+
+
+def plan_release(plan, root, repo, token):
+    items = plan["components"]
+    if not any(item["changed"] for item in items.values()):
+        return
+    plan["version"] = next_version(git(root, "tag", "--list", "dex-v1.3*").splitlines())
+    for name, item in items.items():
+        if item["changed"]:
+            continue
+        previous = item["previous"]
+        run = previous["run_id"]
+        url = f"https://api.github.com/repos/{repo}/actions/runs/{run}/artifacts?per_page=100"
+        try:
+            available = any(a["name"] == COMPONENTS[name]["artifact"] and not a["expired"]
+                            for a in api_json(url, token)["artifacts"])
+        except (OSError, ValueError, KeyError) as error:
+            print(f"Could not confirm {name} artifact: {error}")
+            available = False
+        if not available:
+            item.update(changed=True, decision="BUILD", reason="previous artifact unavailable")
+
+
 def write_plan_outputs(plan, output_path: Path):
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n")
@@ -200,6 +228,7 @@ def write_plan_outputs(plan, output_path: Path):
     github_output = os.environ.get("GITHUB_OUTPUT")
     if github_output:
         with open(github_output, "a", encoding="utf-8") as stream:
+            stream.write("version=" + plan.get("version", "") + "\n")
             stream.write(f"server_changed={str(server).lower()}\n")
             stream.write(f"windows_changed={str(windows).lower()}\n")
             stream.write(f"has_changes={str(server or windows).lower()}\n")
@@ -256,6 +285,7 @@ def publish(root: Path, plan_path: Path, server_result: str, windows_result: str
             "artifact": config["artifact"],
             "run_id": run_id,
             "run_attempt": run_attempt,
+            "version": plan.get("version"),
         }
         message = json.dumps(metadata, ensure_ascii=False, sort_keys=True)
         subprocess.run(
@@ -265,7 +295,13 @@ def publish(root: Path, plan_path: Path, server_result: str, windows_result: str
             check=True,
         )
         refs.append("refs/tags/" + tag)
+    if failures:
+        raise ValueError("; ".join(failures))
     if refs:
+        if plan.get("version"):
+            tag = "dex-v" + plan["version"]
+            git(root, "tag", tag, head)
+            refs.append("refs/tags/" + tag)
         subprocess.run(
             ["git", "-C", str(root), "push", "--atomic", "origin", *refs],
             check=True,
@@ -273,8 +309,6 @@ def publish(root: Path, plan_path: Path, server_result: str, windows_result: str
         print("PUBLISHED BUILD BASELINES: " + " ".join(refs), flush=True)
     elif not failures:
         print("NO CHANGES: no product builds and no baseline tags published", flush=True)
-    if failures:
-        raise ValueError("; ".join(failures))
 
 def main():
     parser = argparse.ArgumentParser()
@@ -301,6 +335,7 @@ def main():
             args.root, args.repo, args.branch, args.workflow_file,
             args.run_id, force, os.environ.get("GH_TOKEN", ""),
         )
+        plan_release(plan, args.root, args.repo, os.environ.get("GH_TOKEN", ""))
         write_plan_outputs(plan, args.output)
         print(json.dumps(plan["components"], ensure_ascii=False, indent=2))
     else:

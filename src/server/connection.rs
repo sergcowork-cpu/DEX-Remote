@@ -405,6 +405,7 @@ pub struct Connection<'a> {
     awaiting_2fa: bool,
     trusted_device: Option<crate::trusted_devices::host::Attempt>,
     dex_auto_accept: Option<crate::trusted_devices::dex_auto_accept::Attempt>,
+    dex_pending_click: bool,
     dex_uac: bool,
     #[cfg(windows)]
     dex_desktop: Option<dex_uac::Session>,
@@ -636,6 +637,7 @@ impl Connection<'_> {
             awaiting_2fa: false,
             trusted_device: None,
             dex_auto_accept: None,
+            dex_pending_click: false,
             dex_uac: false,
             #[cfg(windows)]
             dex_desktop: None,
@@ -824,10 +826,11 @@ impl Connection<'_> {
                     match data {
                         ipc::Data::Authorize { trust_this_device, allow_uac } => {
                             if crate::is_dex_remote() {
-                                if conn.authorized || conn.awaiting_2fa ||
-                                    conn.conn_audit_primary_auth != ConnAuditPrimaryAuth::TemporaryPassword {
+                                if conn.authorized || conn.awaiting_2fa || !conn.dex_pending_click {
                                     continue;
                                 }
+                                conn.dex_pending_click = false;
+                                conn.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::Click);
                                 conn.dex_uac = cfg!(windows) && conn.is_remote() && allow_uac;
                                 if let Some(attempt) = conn.dex_auto_accept.as_mut() {
                                     attempt.set_enroll(trust_this_device);
@@ -1898,7 +1901,7 @@ impl Connection<'_> {
     }
 
     fn normalize_conn_audit_auth_fields(&mut self) {
-        if matches!(
+        if !crate::is_dex_remote() && matches!(
             self.conn_audit_primary_auth,
             ConnAuditPrimaryAuth::Click | ConnAuditPrimaryAuth::SwitchSides
         ) {
@@ -1976,15 +1979,18 @@ impl Connection<'_> {
         if self.authorized {
             return true;
         }
-        // Every new DEX authorization, including CM callbacks, needs a validated PIN.
         if crate::is_dex_remote()
-            && self.conn_audit_primary_auth != ConnAuditPrimaryAuth::TemporaryPassword
+            && !matches!(self.conn_audit_primary_auth,
+                ConnAuditPrimaryAuth::Click | ConnAuditPrimaryAuth::PermanentPassword)
+            && !self.dex_auto_accept.as_ref().is_some_and(|grant| grant.is_trusted())
         {
             self.send_login_error_before_close(crate::client::LOGIN_MSG_PASSWORD_WRONG)
                 .await;
             return false;
         }
-        if self.require_2fa.is_some() && !self.is_recent_session(true) && !self.from_switch {
+        if self.require_2fa.is_some()
+            && (crate::is_dex_remote() || (!self.is_recent_session(true) && !self.from_switch))
+        {
             self.require_2fa.as_ref().map(|totp| {
                 let bot = crate::auth_2fa::TelegramBot::get();
                 let bot = match bot {
@@ -2839,21 +2845,42 @@ impl Connection<'_> {
         state.failures = 0;
     }
 
-    fn validate_temporary_password(&mut self) -> bool {
-        if !password::temporary_enabled() {
+    async fn dex_login(&mut self, peer_id: String, name: String) -> bool {
+        if self.lr.password.is_empty() {
+            let trusted = self.begin_dex_auto_accept().unwrap_or_else(|error| {
+                log::warn!("DEX trust unavailable, requesting approval: {error:#}");
+                false
+            });
+            if !trusted {
+                self.dex_pending_click = true;
+                self.try_start_cm(peer_id, name, false);
+                return true;
+            }
+        } else {
+            let (failure, allowed) = self.check_failure(0).await;
+            if !allowed {
+                return true;
+            }
+            let valid = match crate::trusted_devices::dex_auto_accept::pin() {
+                Ok(pin) => self.validate_password_plain(&pin),
+                Err(error) => {
+                    log::warn!("DEX PIN unavailable: {error:#}");
+                    false
+                }
+            };
+            self.update_failure_with_scope(failure, valid, 0, FailureScope::Default);
+            if !valid {
+                self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_WRONG).await;
+                return true;
+            }
+            self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::PermanentPassword);
+        }
+        if !self.send_logon_response_and_keep_alive().await {
             return false;
         }
-        let password = password::temporary_password();
-        if !self.validate_password_plain(&password) {
-            return false;
+        if self.authorized {
+            self.try_start_cm(peer_id, name, true);
         }
-        self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::TemporaryPassword);
-        raii::AuthedConnID::update_or_insert_session(
-            self.session_key(),
-            Some(password),
-            Some(false),
-        );
-        self.check_update_temporary_password(true);
         true
     }
 
@@ -3145,13 +3172,16 @@ impl Connection<'_> {
         }
         // After handling CloseReason messages, proceed to process other message types
         if let Some(message::Union::LoginRequest(lr)) = msg.union {
+            if crate::is_dex_remote() && (self.dex_pending_click || self.awaiting_2fa) {
+                return true;
+            }
             if !self.check_login_scope(&lr).await {
                 return false;
             }
             self.awaiting_2fa = false;
             self.trusted_device = None;
             if crate::is_dex_remote() {
-                // A new login attempt must not inherit PIN approval or trust from
+                // A new login attempt must not inherit approval or trust from
                 // an earlier attempt on the same connection.
                 self.dex_auto_accept = None;
                 if !self.authorized {
@@ -3289,16 +3319,11 @@ impl Connection<'_> {
                 crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
                     && is_logon();
 
-            // DEX Remote uses the existing temporary password as a PIN and still requires
-            // an explicit local approval for every new device. The generic RustDesk Click
-            // approval path runs before password validation, so it must not be used here:
-            // doing so would let a CM approval bypass the PIN entirely.
-            let dex_requires_pin = crate::is_dex_remote();
-            if !dex_requires_pin
-                && ((password::approve_mode() == ApproveMode::Click
-                    && !allow_logon_screen_password)
-                    || (password::approve_mode() == ApproveMode::Both
-                        && !password::has_valid_password()))
+            if crate::is_dex_remote() {
+                return self.dex_login(lr.my_id, lr.my_name).await;
+            }
+            if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
+                || (password::approve_mode() == ApproveMode::Both && !password::has_valid_password())
             {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 if should_use_terminal_os_login_scope(self.terminal, &lr.os_login.username) {
@@ -3315,19 +3340,12 @@ impl Connection<'_> {
                         .await;
                 }
                 return true;
-            } else if !dex_requires_pin && self.is_recent_session(false) {
+            } else if self.is_recent_session(false) {
                 if !self.send_logon_response_and_keep_alive().await {
                     return false;
                 }
                 self.try_start_cm(lr.my_id.clone(), lr.my_name.clone(), self.authorized);
             } else if lr.password.is_empty() {
-                if dex_requires_pin {
-                    // Prompt the controller for the temporary PIN; do not create a CM
-                    // approval request until a non-empty PIN has been validated.
-                    self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_EMPTY)
-                        .await;
-                    return true;
-                }
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 if should_use_terminal_os_login_scope(self.terminal, &lr.os_login.username) {
                     if let Some(keep_alive) = self.prepare_terminal_login_for_authorization().await
@@ -3341,53 +3359,15 @@ impl Connection<'_> {
                 if !res {
                     return true;
                 }
-                let password_valid = if dex_requires_pin {
-                    self.validate_temporary_password()
-                } else {
-                    self.validate_password(allow_logon_screen_password)
-                };
+                let password_valid = self.validate_password(allow_logon_screen_password);
                 if !password_valid {
                     self.update_failure_with_scope(failure, false, 0, FailureScope::Default);
                     self.check_update_temporary_password(false);
                     self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_WRONG)
                         .await;
-                    // In DEX Remote, a wrong PIN must never create a pending CM request:
-                    // accepting that request would otherwise authorize the connection.
-                    if !dex_requires_pin {
-                        self.try_start_cm(lr.my_id, lr.my_name, false);
-                    }
+                    self.try_start_cm(lr.my_id, lr.my_name, false);
                 } else {
                     self.update_failure_with_scope(failure, true, 0, FailureScope::Default);
-                    if dex_requires_pin {
-                        // The PIN is always checked first. A previously issued token can skip
-                        // only the CM click; it never replaces the current PIN.
-                        let trusted = match self.begin_dex_auto_accept() {
-                            Ok(trusted) => trusted,
-                            Err(error) => {
-                                log::warn!(
-                                    "DEX Remote always-allow storage unavailable; requiring manual approval: {error:#}"
-                                );
-                                self.dex_auto_accept = Some(
-                                    crate::trusted_devices::dex_auto_accept::Attempt::disabled(),
-                                );
-                                false
-                            }
-                        };
-                        if trusted {
-                            if !self.send_logon_response_and_keep_alive().await {
-                                return false;
-                            }
-                            // If an independent 2FA challenge is pending, the 2FA handler
-                            // will publish the authorized CM state after it succeeds.
-                            if self.authorized {
-                                self.try_start_cm(lr.my_id, lr.my_name, true);
-                            }
-                            return true;
-                        }
-                        // Unknown, revoked, or unavailable token: manual approval remains required.
-                        self.try_start_cm(lr.my_id, lr.my_name, false);
-                        return true;
-                    }
                     if !self.begin_trusted_device().await {
                         return false;
                     }

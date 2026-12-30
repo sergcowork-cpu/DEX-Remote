@@ -1,0 +1,35 @@
+DEX Remote @VERSION@ — установка и обновление на Ubuntu 24.04 amd64
+
+Скопируйте папку Ubuntu на сервер, например командой с ПК из корня распакованного архива
+scp -r Ubuntu user@SERVER:~/
+Замените user и SERVER на пользователя и адрес сервера. Подключитесь по SSH.
+В каталоге ~/Ubuntu должны лежать @PACKAGE@ и SHA256SUMS.txt из одного выпуска.
+
+Для установки и обновления выполните одну команду
+cd ~/Ubuntu && sha256sum -c SHA256SUMS.txt && work=$(mktemp -d) && tar -xzf @PACKAGE@ -C "$work" && cd "$work/dex-server" && sudo bash install-native.sh && sudo bash native-ops.sh status
+
+При ошибке остановитесь. При первой установке введите публичный IPv4 или DNS без порта.
+При обновлении сохраняется DEX_SERVER_HOST из /opt/dex-remote/server.env.
+Установщик создаёт копию перед обновлением. При отдельном входе по SSH вернитесь
+в каталог распакованного dex-server с native-ops.sh для следующих команд.
+
+Откройте для клиентов TCP 21115, 21116, 21117 и UDP 21116.
+Оставьте TCP 8080 и 21120 закрытыми для Интернета. Обе политики обязательных ключей выключены.
+Проверьте три службы и политики
+sudo systemctl is-active dex-remote-access dex-remote-hbbs dex-remote-hbbr
+curl -fsS http://127.0.0.1:21120/v1/policy
+
+На ПК откройте SSH-туннель командой ssh -L 8080:127.0.0.1:8080 user@SERVER
+Панель доступна по http://127.0.0.1:8080 при открытом туннеле.
+Получите публичный ключ на сервере
+sudo cat /opt/dex-remote/data/id_ed25519.pub
+В DEX Remote откройте Настройки → Сервер, укажите SERVER:21116 и полную строку ключа.
+Файл id_ed25519 без .pub храните только на сервере.
+
+Для отдельной резервной копии выполните sudo bash native-ops.sh backup
+Для отката выберите нужный архив из /opt/dex-remote/backups/ и замените NAME
+sudo bash native-ops.sh verify /opt/dex-remote/backups/NAME.tar.gz
+Только при успешной проверке и необходимости возврата к сохранённым данным выполните
+sudo bash native-ops.sh restore /opt/dex-remote/backups/NAME.tar.gz
+sudo bash native-ops.sh status
+Подробности и диагностика приведены в README-SERVER.txt внутри dex-server.

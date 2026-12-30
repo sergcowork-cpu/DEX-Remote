@@ -1099,7 +1099,7 @@ _connectDialog(
       }
       return Column(
         children: [
-          descWidget(dex ? 'Введите временный PIN удалённого компьютера' : translate('verify_rustdesk_password_tip')),
+          descWidget(dex ? 'Введите постоянный PIN удалённого компьютера' : translate('verify_rustdesk_password_tip')),
           PasswordWidget(
             controller: passwordController,
             autoFocus: osUsernameController == null,

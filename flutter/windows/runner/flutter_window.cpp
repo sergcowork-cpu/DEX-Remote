@@ -227,6 +227,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     RestoreDex(hwnd);
     return 0;
   }
+  if (message == WM_APP + 86 && GetPropW(hwnd, L"DexMainWindow")) {
+    RestoreDex(hwnd);
+    return 0;
+  }
   if (message == kDexTray) {
     if (lparam == WM_LBUTTONDBLCLK) RestoreDex(hwnd);
     if (lparam == WM_RBUTTONUP) {

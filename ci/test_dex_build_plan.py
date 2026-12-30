@@ -136,12 +136,18 @@ class BuildPlanTests(unittest.TestCase):
         self.assertTrue(plan["components"]["windows"]["changed"])
         self.assertIn("not available", plan["components"]["server"]["reason"])
 
+    def test_auto_numbering(self):
+        self.assertEqual(planner.next_version(["dex-v1.2"]), "1.3")
+        self.assertEqual(planner.next_version(["dex-v1.3"]), "1.3.1")
+        self.assertEqual(planner.next_version(["dex-v1.3.9", "dex-v1.3.10"]), "1.3.11")
+
     def test_publish_only_changed_components(self):
         self.add_baseline("server")
         self.add_baseline("windows")
         self.write("src/client.rs", "client-v2\n")
         self.commit("windows change")
         plan = self.plan()
+        plan["version"] = "1.3"
         plan_file = self.root / "plan.json"
         plan_file.write_text(json.dumps(plan))
         remote = self.root / ".git" / "test-remote.git"
@@ -150,7 +156,7 @@ class BuildPlanTests(unittest.TestCase):
         git(self.root, "push", "-q", "-u", "origin", "HEAD")
         planner.publish(self.root, plan_file, "skipped", "success", "200", "1")
         tags = git(remote, "tag").splitlines()
-        self.assertEqual(tags, ["dex-windows-build-200-1"])
+        self.assertEqual(tags, ["dex-v1.3", "dex-windows-build-200-1"])
         again = self.plan()
         self.assertFalse(again["components"]["windows"]["changed"])
         self.assertFalse(again["components"]["server"]["changed"])

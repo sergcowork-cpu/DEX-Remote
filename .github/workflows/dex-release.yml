@@ -20,6 +20,7 @@ jobs:
     name: Detect product changes
     runs-on: ubuntu-latest
     outputs:
+      version: ${{ steps.plan.outputs.version }}
       server_changed: ${{ steps.plan.outputs.server_changed }}
       windows_changed: ${{ steps.plan.outputs.windows_changed }}
       has_changes: ${{ steps.plan.outputs.has_changes }}
@@ -32,7 +33,9 @@ jobs:
         with:
           python-version: '3.12'
       - name: Test build change planner
-        run: python ci/test_dex_build_plan.py
+        run: |
+          python ci/test_dex_build_plan.py
+          python ci/test_dex_bundle.py
       - name: Plan component builds
         id: plan
         env:
@@ -214,10 +217,11 @@ jobs:
           docker run --rm dex-access-manager:ci python -m py_compile /opt/dex/access_manager.py
       - name: Record reproducible build metadata
         run: |
+          sed -i "s/DEX Remote 1.3 |/DEX Remote ${{ needs.plan-changes.outputs.version }} |/" dex-server/README-SERVER.txt
           {
             echo "DEX_REMOTE_COMMIT=$GITHUB_SHA"
             echo "RUSTDESK_SERVER_COMMIT=691a45e851f68fd7144d5936990a7f7eab9278b4"
-            echo "DEX_VERSION=1.2"
+            echo "DEX_VERSION=${{ needs.plan-changes.outputs.version }}"
             echo "TARGET=linux/amd64"
             echo "BUILT_BY=GitHub Actions"
             echo "DEX_ACCESS_POLICY=experimental; keep key policies disabled"
@@ -240,6 +244,8 @@ jobs:
     needs: [plan-changes]
     if: needs.plan-changes.outputs.windows_changed == 'true'
     uses: ./.github/workflows/dex-windows.yml
+    with:
+      dex_version: ${{ needs.plan-changes.outputs.version }}
     secrets:
       DEX_SERVER_PUBLIC_KEY: ${{ secrets.DEX_SERVER_PUBLIC_KEY }}
   release-gate:
@@ -263,12 +269,18 @@ jobs:
         run: |
           set -euo pipefail
           test "$PLAN" = success
-          if [ "$SERVER_CHANGED" != true ]; then
+          if [ "$SERVER_CHANGED" = true ]; then
+            test "$TESTS" = success
+            test "$SERVER" = success
+            test "$PACKAGE" = success
+          else
             test "$TESTS" = skipped
             test "$SERVER" = skipped
             test "$PACKAGE" = skipped
           fi
-          if [ "$WINDOWS_CHANGED" != true ]; then
+          if [ "$WINDOWS_CHANGED" = true ]; then
+            test "$CLIENT" = success
+          else
             test "$CLIENT" = skipped
           fi
           echo "server_changed=$SERVER_CHANGED tests=$TESTS server=$SERVER package=$PACKAGE"
@@ -285,6 +297,28 @@ jobs:
         with:
           name: dex-plan-${{ github.run_id }}
           path: ${{ runner.temp }}
+      - name: Assemble both components and verify checksums
+        if: needs.plan-changes.outputs.has_changes == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ci/dex_bundle.py "$RUNNER_TEMP/dex-build-plan.json" "$GITHUB_RUN_ID"
+      - name: Upload single DEX download
+        if: needs.plan-changes.outputs.has_changes == 'true'
+        id: bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: DEX-Remote-${{ needs.plan-changes.outputs.version }}
+          path: delivery/
+          overwrite: true
+          if-no-files-found: error
+      - name: Verify published ZIP before tagging
+        if: needs.plan-changes.outputs.has_changes == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/${{ steps.bundle.outputs.artifact-id }}/zip" > "$RUNNER_TEMP/release.zip"
+          python ci/dex_bundle.py verify "$RUNNER_TEMP/release.zip"
+          echo "### [Скачать DEX Remote ${{ needs.plan-changes.outputs.version }} для Windows и Ubuntu](${{ steps.bundle.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish successful baselines from the original plan
         env:
           SERVER_RESULT: ${{ needs.package-server.result }}

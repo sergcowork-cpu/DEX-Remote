@@ -14,6 +14,8 @@ static STORE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Default, Serialize, Deserialize)]
 struct Store {
+    #[serde(default)]
+    pin: String,
     generation: [u8; TOKEN_BYTES],
     records: Vec<Record>,
 }
@@ -166,13 +168,28 @@ fn management_id(record: &Record) -> String {
     crate::common::encode64(super::sha256::hash(record.device_uuid.as_bytes()).0)
 }
 
+pub fn pin() -> ResultType<String> {
+    let _lock = lock()?;
+    Ok(read_store()?.pin)
+}
+
+pub fn set_pin(pin: String) -> ResultType<()> {
+    if !pin.bytes().all(|b| b.is_ascii_digit()) || pin.len() > 128 {
+        return Err(anyhow!("Invalid PIN"));
+    }
+    let _lock = lock()?;
+    let mut store = read_store()?;
+    store.pin = pin;
+    write_store(&store)
+}
+
 pub fn uac_devices() -> ResultType<String> {
     let _lock = lock()?;
     let store = read_store()?;
     let mut devices = std::collections::BTreeMap::new();
-    for record in store.records.iter().filter(|record| record.allow_uac) {
+    for record in &store.records {
         devices.insert(management_id(record), serde_json::json!({
-            "name": record.info.name, "id": record.info.id
+            "name": record.info.name, "id": record.info.id, "uac": record.allow_uac
         }));
     }
     Ok(serde_json::to_string(&devices)?)
@@ -191,7 +208,8 @@ pub fn revoke_uac(id: &str) -> ResultType<()> {
 
 pub fn clear() -> ResultType<()> {
     let _lock = lock()?;
-    let mut store = Store::default();
+    let mut store = read_store()?;
+    store.records.clear();
     store.generation = random_token()?;
     write_store(&store)
 }
@@ -249,6 +267,20 @@ fn write_store(store: &Store) -> ResultType<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pin_is_optional_and_independent_of_device_revocation() {
+        crate::trusted_devices::tests::initialize_config();
+        assert!(pin().unwrap().is_empty());
+        set_pin("123456".into()).unwrap();
+        assert!(pin().unwrap() == "123456");
+        clear().unwrap();
+        assert!(pin().unwrap() == "123456");
+        set_pin("987654".into()).unwrap();
+        assert!(pin().unwrap() == "987654");
+        set_pin(String::new()).unwrap();
+        assert!(pin().unwrap().is_empty());
+    }
 
     #[test]
     fn old_grants_preserve_trust_without_uac() {

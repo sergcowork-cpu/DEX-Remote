@@ -43,7 +43,7 @@ fn host_uuid_migrates_existing_id_credential_and_survives_id_rotation() {
 
     let mut credentials = Credentials::new(old_id.clone(), NAMESPACE.into(), &PUBLIC_KEY).unwrap();
     credentials.set_host_identity(&host_uuid, "");
-    assert_eq!(credentials.load().unwrap(), Some(token.clone()));
+    assert_eq!(credentials.load().unwrap(), Some(token.to_vec()));
 
     let new_token = random_token().unwrap();
     credentials.save(&new_token, Default::default()).unwrap();

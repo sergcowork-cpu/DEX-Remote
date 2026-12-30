@@ -196,7 +196,7 @@ def make_plan(root: Path, repo: str, branch: str, workflow_file: str,
 def next_version(tags):
     numbers = [int(m[1] or 0) for tag in tags
                if (m := re.fullmatch(r"dex-v1[.]3(?:[.]([0-9]+))?", tag))]
-    return f"1.3.{max(numbers) + 1}" if numbers else "1.3"
+    return f"1.3.{max(numbers, default=0) + 1}"
 
 
 def plan_release(plan, root, repo, token):

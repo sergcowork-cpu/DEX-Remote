@@ -137,7 +137,7 @@ class BuildPlanTests(unittest.TestCase):
         self.assertIn("not available", plan["components"]["server"]["reason"])
 
     def test_auto_numbering(self):
-        self.assertEqual(planner.next_version(["dex-v1.2"]), "1.3")
+        self.assertEqual(planner.next_version(["dex-v1.2"]), "1.3.1")
         self.assertEqual(planner.next_version(["dex-v1.3"]), "1.3.1")
         self.assertEqual(planner.next_version(["dex-v1.3.9", "dex-v1.3.10"]), "1.3.11")
 
